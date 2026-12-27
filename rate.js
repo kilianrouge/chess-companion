@@ -7,9 +7,12 @@ var CLS={
  inaccuracy:{n:"Inaccuracy",g:"?!",c:"#edbf45"},mistake:{n:"Mistake",g:"?",c:"#f0913f"},miss:{n:"Miss",g:"x",c:"#f2705f"},blunder:{n:"Blunder",g:"??",c:"#e5392f"}};
 var VAL={p:1,n:3,b:3,r:5,q:9,k:100},PN={p:"pawn",n:"knight",b:"bishop",r:"rook",q:"queen",k:"king"};
 var MY_RATING=800;
-/* expected points for White or Black, 0 to 1 */
-function ep(l,white){
- let v;if(l.mate!=null)v=l.mate>0?1:l.mate<0?0:.5;else v=1/(1+Math.exp(-.00368*l.cp));
+/* Expected points for White or Black, 0 to 1. The same advantage is worth less to players who convert it less often. Measured on 31,000
+   games with computer scores (tools/curve.py): three pawns up wins about 60% at 1000 on Lichess and 70% at 2200. That includes losses on
+   time and games turned around, so the curve used here stays between those results and the open Lichess curve. */
+const steep=R=>R==null?.00368:.0026+.00108*Math.max(0,Math.min(1,(R-900)/1100));
+function ep(l,white,R){
+ let v;if(l.mate!=null)v=l.mate>0?1:l.mate<0?0:.5;else v=1/(1+Math.exp(-steep(R)*l.cp));
  return white?v:1-v}
 function endLine(g){return g.isCheckmate()?{cp:null,mate:g.turn()==="w"?-1:1,pv:[],end:g.turn()==="w"?"0-1":"1-0"}:{cp:0,mate:null,pv:[],end:"½-½"}}
 /* material the side `by` wins by starting captures on sq */
@@ -83,7 +86,7 @@ function rate(fenBefore,node,evB,evA,opt={}){
  const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",legal=g.moves().length,u=node.from+node.to+(node.promo||"");
  const L=evB.lines,top=L[0],R=opt.rating||MY_RATING,novice=R<1200;
  const eB=ep(top,white,R),src=evA.lines[0],same=u===top.pv[0];
- const eA=ep(src,white,R);let loss=same?0:Math.max(0,eB-eA);const out={loss,eB,eA,acc:accuracy(ep(top,white,2300),same?ep(top,white,2300):Math.min(ep(top,white,2300),ep(src,white,2300)))};
+ const eA=ep(src,white,R);let loss=same?0:Math.max(0,eB-eA);const out={loss,eB,eA,acc:accuracy(ep(top,white),same?ep(top,white):Math.min(ep(top,white),ep(src,white)))};
  if(opt.book&&loss<=.10&&!new ChessLib.Chess(node.fen).isCheckmate()){out.cls="book";return out}
  if(legal===1){out.cls="forced";return out}
  const after=new ChessLib.Chess(node.fen),op=white?"b":"w",me=white?"w":"b";
@@ -93,14 +96,21 @@ function rate(fenBefore,node,evB,evA,opt={}){
    if(!loose.has(mine?node.from:p.square)||(mine&&safeExit(g,node.from,op)))offer=Math.max(offer,v)}}
  const second=L[1],e2=second?ep(second,white,R):0;
  if((same||loss<.02)&&offer>=(novice?1.9:2.5)&&eA>=.5&&(e2<.9||!second)&&!recapture&&node.piece!=="k"){out.cls="brilliant";return out}
- if(same&&second&&(!g.inCheck()||legal>3)&&!recapture&&!mated&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
+ if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
  if(same||loss<=.001){out.cls="best";return out}
- if(loss<=.02){out.cls="excellent";return out}
- /* Same loss, different fault. Miss: a good chance let go, without becoming worse or losing material. Blunder: loses material, allows
-    mate, or ruins the position. A costly move that does neither is a mistake. */
- if(loss>.10){const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
-  if(!mate&&gone<1&&eB>=.6&&eA>=.42)out.cls="miss";else out.cls=loss>.20&&(mate||gone>=2||loss>.28)?"blunder":"mistake";return out}
- out.cls=loss<=.05?"good":"inaccuracy";return out}
+ /* what the move costs in material, once the exchanges are over, when the engine's score agrees */
+ const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
+ const quick=top.mate!=null&&top.mate*s>0&&Math.abs(top.mate)<=3&&!(src.mate!=null&&src.mate*s>0);
+ /* Quiet moves are judged on expected points alone. A lost piece or a mate is a blunder even when the game was already leaning one way. */
+ if(mate&&eB>=.2)out.cls="blunder";
+ else if(gone>=2.5&&loss>=.04)out.cls=loss>=.10?"blunder":"mistake";
+ else if(quick)out.cls="miss";
+ else if(loss<=.02)out.cls="excellent";
+ else if(loss<=.05)out.cls="good";
+ else if(loss<=.10)out.cls="inaccuracy";
+ else if(gone<1&&eB>=.6&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
+ else out.cls=loss>.20?"blunder":"mistake";
+ return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}
 function gameAccuracy(a){if(!a.length)return null;const m=a.reduce((x,y)=>x+y,0)/a.length,h=a.length/a.reduce((x,y)=>x+1/Math.max(y,5),0);return(m+h)/2}
