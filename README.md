@@ -39,7 +39,7 @@ Plain HTML, CSS and JavaScript, no build step. To run it locally: `python3 -m ht
 | `openings.js` | Explained starter lines |
 | `dossier.js`, `coach.js` | Facts for comments, AI coach |
 | `sync.js`, `config.js` | Accounts, server address |
-| `server/` | Accounts, saved progress, relay to Albert |
+| `server/` | Accounts, saved progress, AI coach |
 
 After changing a file listed as `BIG` in `sw.js`, increase `V` there so that devices fetch it again.
 
