@@ -100,7 +100,8 @@ function rate(fenBefore,node,evB,evA,opt={}){
  if(same||loss<=.001){out.cls="best";return out}
  /* what the move costs in material, once the exchanges are over, when the engine's score agrees */
  const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,soon=settle(node.fen,src.pv||[],7).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
- const keep=settle(fenBefore,top.pv,7).bal*s,extra=top.mate==null&&src.mate==null&&(top.cp-src.cp)*s>=25&&sure(soon,src.cp*s)?keep-soon:0;
+ /* material given away compared with the best move: it has to hold over both a short and a long look, and show in the score */
+ const more=k=>settle(fenBefore,top.pv,k).bal*s-settle(node.fen,src.pv||[],k).bal*s,ex=top.mate==null&&src.mate==null&&sure(soon,src.cp*s)?Math.min(more(7),more(14)):0,extra=ex>=1&&(top.cp-src.cp)*s>=(ex>=2.5?25:60)?ex:0;
  const quick=top.mate!=null&&top.mate*s>0&&Math.abs(top.mate)<=3&&!(src.mate!=null&&src.mate*s>0);
  /* Quiet moves are judged on expected points and are never worse than a mistake. A blunder is a lost piece or an allowed mate. */
  if(mate&&eB>=.2)out.cls="blunder";
