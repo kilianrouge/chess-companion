@@ -78,12 +78,12 @@ function fixPv(g0,pv){const g=new ChessLib.Chess(g0.fen()),out=[],C={e1h1:"e1g1"
 var DECKS=[[400,[0,0,.001,.006,.012,.022,.033,.048,.065,.084,.113,.154,.222,.324,.412,.63]],[600,[0,0,0,.003,.007,.013,.021,.033,.048,.067,.09,.118,.162,.23,.339,.573]],[800,[0,0,0,.001,.005,.009,.015,.024,.035,.05,.07,.096,.135,.195,.3,.525]],
 [1000,[0,0,0,.001,.004,.007,.012,.018,.027,.039,.054,.076,.106,.154,.244,.459]],[1200,[0,0,0,0,.003,.006,.01,.015,.022,.032,.046,.064,.09,.132,.212,.424]],[1400,[0,0,0,0,.002,.005,.009,.013,.02,.028,.04,.057,.08,.117,.188,.388]],
 [1600,[0,0,0,0,.002,.004,.008,.012,.017,.025,.035,.049,.07,.103,.165,.358]],[1800,[0,0,0,0,.001,.004,.006,.01,.015,.022,.031,.043,.062,.091,.148,.329]],[2000,[0,0,0,0,.001,.003,.005,.009,.013,.018,.026,.037,.054,.081,.132,.301]],[2200,[0,0,0,0,0,.002,.004,.007,.011,.015,.022,.031,.046,.07,.117,.276]]];
-var UCI_FROM=2000,MAXSLIP=.45;
+var UCI_FROM=2000,MAXSLIP=.5;
 var LEVELS=[["First steps",250],["Beginner",450],["Casual",650],["Improving",850],["Club newcomer",1100],["Club player",1350],["Strong club",1650],["Expert",2050],["Full strength",3000]].map(([n,elo])=>({n,elo}));
 /* Lichess ratings run higher than Chess.com's, mostly at the bottom. Approximate. */
 const lichess=elo=>Math.max(400,Math.min(2200,elo<650?400+(elo-250)*1.5:1000+(elo-650)*.87));
 function deal(elo,rnd=Math.random){
- const L=lichess(elo);let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),c=a[1].map((x,k)=>Math.min(MAXSLIP,x+(b[1][k]-x)*f));
+ const L=lichess(elo);let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),z=Math.exp((1150-elo)/1700),c=a[1].map((x,k)=>Math.min(MAXSLIP,(x+(b[1][k]-x)*f)*z)); /* z: in games between two decks, the measured mix alone gave gaps half as wide as the ratings */
  /* two halves of equal weight, so that errors do not bunch up */
  const h=[[],[]];for(let k=15,s=rnd()<.5?1:0;k>0;k-=2,s^=1){h[s].push(c[k]);h[s^1].push(c[k-1])}
  return h.flatMap(x=>{for(let k=x.length-1;k;k--){const j=Math.floor(rnd()*(k+1));[x[k],x[j]]=[x[j],x[k]]}return x})}
@@ -91,7 +91,7 @@ async function cpuMove(engine,fen,elo,bookMoves,rnd=Math.random,mem={}){
  const g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;
  if(bookMoves&&bookMoves.length&&(elo>600||rnd()<.6)){let s=0;const w=bookMoves.map(([m,c])=>(s+=Math.sqrt(c)));const x=rnd()*s,m=bookMoves[w.findIndex(v=>v>=x)];if(m)return m[0]}
  if(elo>UCI_FROM){const full=elo>=2900,r=await engine.search(fen,{owner:"cpu",elo:full?0:elo,...(full?{depth:17}:{nodes:120000})});return r&&r.best&&uciToSan(g,r.best)}
- const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:elo<1400?8:10,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
+ const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:elo<1400?8:elo<1700?10:11,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
  const me=g.turn()==="w",first=new Map(look.lines.map(l=>[l.pv[0],ep(l,me)])),fb=Math.max(...first.values()),c=r.lines.map(l=>({u:l.pv[0],e:ep(l,me)})),top=Math.max(...c.map(x=>x.e));
  for(const x of c){x.loss=Math.max(0,top-x.e);x.plain=Math.max(0,fb-(first.get(x.u)??0))} /* plain: how much worse it looks at first sight */
  const open=top>.1&&top<.9;if(!mem.deck||!mem.deck.length||mem.elo!==elo){mem.deck=deal(elo,rnd);mem.elo=elo}

@@ -7,7 +7,7 @@ A chess trainer that runs in the browser and installs on a phone's Home Screen.
 - **Play** the computer (adapting or fixed strength, rated or unrated) or a friend on the same screen.
 - **Move ratings** from Brilliant to Blunder, with separate switches for your moves, the opponent's moves and the evaluation bar.
 - **Analyse** a game (PGN) or position (FEN or board editor), with explanations on request, questions, and an optional AI coach.
-- **Openings:** 41 explained starter lines and 3,865 named lines, with spaced repetition.
+- **Openings:** 94 explained lines in 9 courses, 42 drills on common mistakes, practice against real replies, a move explorer, and 3,865 named lines, with spaced repetition.
 - **Games:** rating history, reviews and opening feedback.
 
 ## How moves are rated
@@ -36,7 +36,8 @@ Plain HTML, CSS and JavaScript, no build step. To run it locally: `python3 -m ht
 | `engine.js` | Stockfish worker, Lichess cloud, computer strength |
 | `rate.js` | Move ratings and their explanations |
 | `strategy.js` | Plans and threats in words (fixed rules, no AI) |
-| `openings.js` | Explained starter lines |
+| `openings.js` | Explained lines |
+| `explorer.json`, `traps.json` | Move percentages and common mistakes, built with `tools/tree.c`, `tools/explorer.js` and `tools/traps.js` from 2.5 million games of the [Lichess database](https://database.lichess.org), November 2026 (CC0) |
 | `dossier.js`, `coach.js` | Facts for comments, AI coach |
 | `sync.js`, `config.js` | Accounts, server address |
 | `server/` | Accounts, saved progress, AI coach |

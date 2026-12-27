@@ -1,0 +1,18 @@
+/* Finds mistakes that players under 1200 often make in the opening and that have one clear punishment.
+   Usage: node tools/traps.js tree.tsv harness.js  (harness: loads the app's files and gives mk(), an engine) */
+const path=require('path'),fs=require('fs');require(path.resolve(process.argv[3]));const D=__dirname+'/../',C=require(D+'openings.js'),pos=f=>f.split(' ').slice(0,4).join(' ');
+const P=new Map(),g=new ChessLib.Chess();let cur=[];
+for(const l of fs.readFileSync(process.argv[2],'utf8').split('\n')){if(!l)continue;const[p,c]=l.split('\t'),m=p.split(' '),v=c.trim().split(' ').map(Number),n0=v[0]+v[1]+v[2];if(m.length>17)continue;let k=0;while(k<cur.length&&k<m.length-1&&cur[k]===m[k])k++;while(cur.length>k){g.undo();cur.pop()}while(cur.length<m.length-1){g.move(m[cur.length]);cur.push(m[cur.length])}
+ const s=m[m.length-1],f=g.fen(),key=pos(f);g.move(s);cur.push(s);let e=P.get(key);if(!e)P.set(key,e={f,m:{},best:0,path:''});const q=e.m[s]=e.m[s]||{n:0};q.n+=n0;const pn=n0;if(pn>e.best){e.best=pn;e.path=m.slice(0,-1).join(' ')}}
+const share=e=>{const t=Object.values(e.m).reduce((a,x)=>a+x.n,0);return[t,s=>e.m[s]?e.m[s].n/t:0]};
+const h=s=>{let a=5381;for(const c of s)a=(a*33^c.charCodeAt(0))>>>0;return a.toString(36)};
+const com=c=>{const a=c.lines.map(l=>l.moves.map(m=>m.s));let k=0;while(a.every(x=>x[k]!=null&&x[k]===a[0][k]))k++;return a[0].slice(0,k)};
+(async()=>{const E=mk(),out=[],cand=[];for(const[k,e]of P){const[t,sh]=share(e);if(t<250)continue;for(const s in e.m)if(sh(s)>=.04&&e.m[s].n>=50)cand.push([e,s,sh(s),e.m[s].n,t])}cand.sort((a,b)=>b[3]-a[3]);console.log('candidates',cand.length);const[K,NK]=(process.argv[4]||'0/1').split('/').map(Number);let idx=0;const seen=new Set(),pair={};
+ for(const[e,s,p,n]of cand){const g=new ChessLib.Chess(e.f),w=g.turn()==='w',mv=g.move(s),af=g.fen(),ak=pos(af);if(seen.has(ak)||g.isGameOver())continue;seen.add(ak);if((idx++)%NK!==K)continue;const B=await E.search(e.f,{depth:9}),q=await E.search(af,{depth:9});if(!q||!q.lines[0])continue;if(ep(B.lines[0],w)-ep(q.lines[0],w)<.06)continue;
+  const B2=await E.search(e.f,{depth:16}),r=await E.search(af,{depth:16,mpv:2});const e0=ep(B2.lines[0],w),a=ep(r.lines[0],!w),b=r.lines[1]?ep(r.lines[1],!w):0;if(e0-(1-a)<.09||a-b<.06||a<.58)continue;const u=r.lines[0].pv[0];if(mv.captured&&u.slice(2,4)===mv.to)continue;
+  const ans=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}).san,x=P.get(ak),found=x?share(x)[1](ans):null;if(found>.8)continue;const pk=s+ans;pair[pk]=(pair[pk]||0)+1;if(pair[pk]>1)continue;
+  const m=(e.path?e.path+' ':'')+s+' '+ans,sq=m.split(' '),side=w?'b':'w',i=ideas(af,ans,mv.captured?mv.to:null),st=settle(af,r.lines[0].pv,9),gain=(st.bal-material(new ChessLib.Chess(af)))*(side==='w'?1:-1),ph=phrase(i,2);
+  const line=pvSan(af,r.lines[0].pv,Math.max(3,Math.min(7,st.n||3))),mate=r.lines[0].mate;let tx=(ph?ph[0].toUpperCase()+ph.slice(1)+'. ':'')+(mate!=null&&Math.abs(mate)>1?`It forces checkmate in ${Math.abs(mate)}: `:mate!=null?'':gain>=1?`It wins ${amount(gain)}: `:'It leaves you much better: ')+(mate!=null&&Math.abs(mate)===1?'':numbered(af,line)+'.')+(found!=null?` ${Math.round(found*100)}% of players under 1200 find it.`:'');
+  let c=null,L=0;for(const y of C)if(y.side===side){const z=com(y),k=z.every((v,j)=>sq[j]===v)?z.length:0;if(k>L){L=k;c=y.id}}
+  out.push({k:h(ak),s:side,c,f:sq.length-1,m,n:`Punish ${numbered(e.f,[s])}`,p:Math.round(p*100),t:tx.trim(),z:n});if(out.length>=120)break}
+ fs.writeFileSync((NK>1?`/tmp/traps${K}.json`:D+'traps.json'),'[\n'+out.map(x=>JSON.stringify(x)).join(',\n')+'\n]\n');const by={};out.forEach(o=>by[o.c]=(by[o.c]||0)+1);console.log(out.length,by);E.kill();process.exit()})()
