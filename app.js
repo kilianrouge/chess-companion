@@ -20,8 +20,10 @@ class Tree{
  pack(){return{fen:this.root.fen,m:this.main().map(n=>n.san)}}}
 const packPlay=P=>P&&P.tree?{...P,tree:P.tree.pack(),tip:undefined,think:undefined,hint:undefined}:null;
 const unpackPlay=o=>{const t=Tree.from(o.tree),P={...o,tree:t,tip:t.cur};if(P.clock)P.clock.at=null;return P};
-const shared=()=>JSON.parse(JSON.stringify({v:1,setT:S.setT,set:S.set,prog:S.prog,games:S.games,hist:S.hist,play:packPlay(S.play)}));
-function snapshot(){const A=S.an;return{...shared(),tab:S.tab,draft:S.draft,an:A?{tv:2,flip:A.flip,view:A.view,names:A.names,me:A.me,gid:A.gid,rt:A.rt,sum:A.sum&&A.sum.txt?{txt:A.sum.txt,ai:A.sum.ai}:null,tree:A.tree.pack(),at:A.tree.path().every((n,i,a)=>(i?a[i-1]:A.tree.root).kids[0]===n)?A.tree.cur.ply:0}:null}}
+const shared=()=>JSON.parse(JSON.stringify({v:1,setT:S.setT,set:S.set,prog:S.prog,games:S.games,hist:S.hist,play:live(S.play)?null:packPlay(S.play)}));
+/* an online game under way belongs to this device only */
+const live=P=>!!P&&P.mode==="online"&&!P.over,vs=P=>P.mode!=="friend";
+function snapshot(){const A=S.an;return{...shared(),play:packPlay(S.play),tab:S.tab,draft:S.draft,an:A?{tv:2,flip:A.flip,view:A.view,names:A.names,me:A.me,gid:A.gid,rt:A.rt,sum:A.sum&&A.sum.txt?{txt:A.sum.txt,ai:A.sum.ai}:null,tree:A.tree.pack(),at:A.tree.path().every((n,i,a)=>(i?a[i-1]:A.tree.root).kids[0]===n)?A.tree.cur.ply:0}:null}}
 const slot=()=>remote.user?KEY+":"+remote.user.slug:KEY;
 function store(){try{localStorage.setItem(slot(),JSON.stringify(snapshot()))}catch(e){}}
 /* save() keeps things on this device at once and in the repository a few seconds later. save("set") marks a settings change. */
@@ -44,7 +46,7 @@ function openSlot(){E.drop("cpu");E.drop("live");E.drop("an");E.drop("coach");co
 /* a new name keeps this guest's progress; an existing name opens that account */
 async function joinName(name){while(busy)await new Promise(z=>setTimeout(z,80));busy=true;try{store();const guest=!remote.user,a=await remote.join(name);if(a.created&&guest){remote.user={name:a.name,slug:a.slug};store();localStorage.removeItem(KEY)}else{remote.user={name:a.name,slug:a.slug};openSlot();adopt(a.data);store()}return a}finally{busy=false}}
 function adopt(d){if(!d)return;const mine=shared(),m=mergeState(mine,d);if(canon(m)===canon(mine))return;const newer=(d.play&&d.play.t||0)>(S.play&&S.play.t||0);
- S.set={...DEF,...m.set};S.setT=m.setT;S.prog=m.prog;S.games=m.games;S.hist=m.hist;if(newer&&d.play&&d.play.tree){E.drop("cpu");E.drop("live");S.play=unpackPlay(d.play)}applySet();store();
+ S.set={...DEF,...m.set};S.setT=m.setT;S.prog=m.prog;S.games=m.games;S.hist=m.hist;if(newer&&!live(S.play)&&d.play&&d.play.tree){E.drop("cpu");E.drop("live");S.play=unpackPlay(d.play)}applySet();store();
  if(!$("dlg").open&&!(S.tab==="open"&&(T.run||T.q))&&!(S.an&&S.an.edit)&&!board.drag){render();if(newer&&S.tab==="play"){liveEval(S.play.tip);cpuTurn()}}}
 function status(st){sync={st,at:st==="ok"?Date.now():sync.at};paintStatus();const e=$("syst");if(e)e.textContent=syncText()}
 const syncText=()=>({local:"On this device only",guest:"Guest, on this device only",sync:"Saving",ok:"Saved",offline:"Offline, will save later"})[sync.st];
@@ -129,18 +131,18 @@ const sndFor=n=>snd(new Chess(n.fen).inCheck()?"check":n.cap?"cap":"move");
 
 /* ---------- play ---------- */
 const TC={"0":"No clock","5":"5 min","10":"10 min","15":"15 | 10"};
-function newGame(cfg={}){
+function newGame(cfg={}){stopFind();
  const s=S.set,mode=cfg.mode||s.mode,side=mode==="friend"?"w":(cfg.side||s.side)==="r"?(Math.random()<.5?"w":"b"):cfg.side||s.side,tree=new Tree();
  if(cfg.moves)for(const m of cfg.moves)tree.add(m);
  E.drop("cpu");E.drop("live");const m=+s.tc;S.play={id:"g"+Date.now().toString(36),t:Date.now(),mode,side,elo:oppElo(),rated:mode==="cpu"&&s.rated&&!cfg.moves,rt:myRating(),tree,tip:tree.cur,flip:side==="b",over:null,clock:mode==="friend"&&m?{w:m*6e4,b:m*6e4,inc:m===15?1e4:0,at:null}:null};
  S.tab="play";E.load();save();render();$("main").scrollTop=0;liveEval(S.play.tip);cpuTurn()}
 /* leaving a rated game that has really started counts as a loss */
-const inRated=()=>{const P=S.play;return P&&P.rated&&!P.over&&P.tree.main().length>3};
-function guard(fn){if(!inRated())return fn();T.then=fn;sheet("Leave this rated game?",`<p>It counts as a loss if you start another game now.</p><button class="btn pri" data-a="close">Keep playing</button><button class="btn" data-a="leave">Resign and continue</button>`)}
+const inRated=()=>{const P=S.play;return live(P)||P&&P.rated&&!P.over&&P.tree.main().length>3};
+function guard(fn){if(!inRated())return fn();T.then=fn;const on=live(S.play);sheet(on?"Leave this game?":"Leave this rated game?",`<p>${on?"You resign if you start another game now.":"It counts as a loss if you start another game now."}</p><button class="btn pri" data-a="close">Keep playing</button><button class="btn" data-a="leave">Resign and continue</button>`)}
 const showsN=n=>S.play.mode==="cpu"&&(turnOf(n.par)===S.play.side?S.set.sMe:S.set.sOpp),showsAny=()=>S.play.mode==="cpu"&&(S.set.sMe||S.set.sOpp||S.set.sBar);
 const turnOf=n=>n.fen.split(" ")[1];
 function playMove(mv){const P=S.play,t=P.tree;t.cur=P.tip;const n=t.add(mv);if(!n)return;const c=P.clock;if(c){const now=Date.now(),who=turnOf(n.par);if(c.at)c[who]-=now-c.at;c[who]+=c.inc;c.at=now}
- P.tip=n;P.hint=0;P.why=false;P.t=Date.now();E.drop("coach");sndFor(n);const g=new Chess(n.fen);let over=null;if(g.isCheckmate())over={r:turnOf(n)==="w"?"0-1":"1-0",why:"checkmate"};else if(g.isStalemate())over={r:"½-½",why:"stalemate"};else if(g.isInsufficientMaterial())over={r:"½-½",why:"not enough material"};else if(+n.fen.split(" ")[4]>=100)over={r:"½-½",why:"50 moves without progress"};
+ P.tip=n;P.hint=0;P.why=false;P.t=Date.now();E.drop("coach");sndFor(n);if(P.mode==="online"){render();save();return netKick()}const g=new Chess(n.fen);let over=null;if(g.isCheckmate())over={r:turnOf(n)==="w"?"0-1":"1-0",why:"checkmate"};else if(g.isStalemate())over={r:"½-½",why:"stalemate"};else if(g.isInsufficientMaterial())over={r:"½-½",why:"not enough material"};else if(+n.fen.split(" ")[4]>=100)over={r:"½-½",why:"50 moves without progress"};
  else if([t.root,...t.path(n)].filter(x=>pos(x.fen)===pos(n.fen)).length>=3)over={r:"½-½",why:"the position repeated three times"};
  render();liveEval(n);if(over)endGame(over);else{save();cpuTurn()}}
 async function liveEval(n){const P=S.play;if(!P||!n||!showsAny())return;const show=()=>S.play===P&&S.tab==="play"&&render();
@@ -148,36 +150,71 @@ async function liveEval(n){const P=S.play;if(!P||!n||!showsAny())return;const sh
 async function cpuTurn(){const P=S.play;if(!P||P.over||P.mode!=="cpu"||turnOf(P.tip)===P.side||P.think)return;P.think=true;render();const tip=P.tip,t0=Date.now();await bookP;
  const b=BOOK&&BOOK.get(pos(tip.fen)),bm=b&&tip.ply<10&&S_isStd(tip)?b.m:null;const san=await cpuMove(E,tip.fen,P.elo,bm,Math.random,P.mem=P.mem||{});await new Promise(r=>setTimeout(r,Math.max(0,450-(Date.now()-t0))));
  P.think=false;if(S.play!==P||P.tip!==tip||P.over){if(S.play===P&&!P.over)cpuTurn();return}if(san)playMove(san);else if(S.tab==="play")render()}
-function endGame(o){const P=S.play;if(P.over)return;P.over=o;P.t=Date.now();P.think=false;if(P.clock)P.clock.at=null;snd("end");const N=P.tree.main();
- if(N.length>1){const cm=P.mode==="cpu",cpu=`Computer (${P.elo})`,g={id:P.id,date:Date.now(),w:!cm?"White":P.side==="w"?"You":cpu,b:!cm?"Black":P.side==="b"?"You":cpu,me:cm?P.side:null,r:o.r,why:o.why,fen:P.tree.root.fen,m:N.map(n=>n.san),rt:P.rt,...(cm?{opp:P.elo,rated:!!P.rated}:{})};
+function endGame(o){const P=S.play;if(P.over)return;P.over=o;if(P.mode==="online"&&$("dlg").open&&T.sh!=="set")closeSheet();P.t=Date.now();P.think=false;if(P.clock)P.clock.at=null;snd("end");const N=P.tree.main();
+ if(o.r!=="*"&&N.length>1){const cm=vs(P),cpu=P.mode==="online"?"Opponent":`Computer (${P.elo})`,g={id:P.id,date:Date.now(),w:!cm?"White":P.side==="w"?"You":cpu,b:!cm?"Black":P.side==="b"?"You":cpu,me:cm?P.side:null,r:o.r,why:o.why,fen:P.tree.root.fen,m:N.map(n=>n.san),rt:P.rt,...(P.mode==="cpu"?{opp:P.elo,rated:!!P.rated}:{})};
   S.games.unshift(g);S.games.splice(80);if(P.rated){S.hist.push({id:P.id,t:g.date,opp:P.elo,s:score1(g)});P.delta=ladder().pts.find(p=>p.e.id===P.id).d;MY_RATING=myRating()}}else P.rated=false;
  save();render()}
-function takeBack(){const P=S.play;if(P.over||P.rated||!P.tip.par)return;E.drop("cpu");let n=P.tip.par;if(P.mode==="cpu"&&turnOf(n)!==P.side&&n.par)n=n.par;if(P.mode==="cpu"&&turnOf(n)!==P.side)return;n.kids=[];P.tip=P.tree.cur=n;P.t=Date.now();P.hint=0;save();render();liveEval(n)}
-async function hint(){const P=S.play;if(P.over||P.rated)return;P.tree.cur=P.tip;P.hint=Math.min(2,(P.hint||0)+1);await evalNode(P.tip,"live");render()}
-setInterval(()=>{const P=S.play;if(!P||!P.clock||!P.clock.at||P.over)return;const c=turnOf(P.tip),left=P.clock[c]-(Date.now()-P.clock.at),el=$("clk"+c);if(el&&S.tab==="play"){el.textContent=fmt(left);el.classList.toggle("low",left<20000)}if(left<=0){P.clock[c]=0;endGame({r:c==="w"?"0-1":"1-0",why:"time"})}},100);
+function takeBack(){const P=S.play;if(P.over||P.rated||P.mode==="online"||!P.tip.par)return;E.drop("cpu");let n=P.tip.par;if(P.mode==="cpu"&&turnOf(n)!==P.side&&n.par)n=n.par;if(P.mode==="cpu"&&turnOf(n)!==P.side)return;n.kids=[];P.tip=P.tree.cur=n;P.t=Date.now();P.hint=0;save();render();liveEval(n)}
+async function hint(){const P=S.play;if(P.over||P.rated||P.mode==="online")return;P.tree.cur=P.tip;P.hint=Math.min(2,(P.hint||0)+1);await evalNode(P.tip,"live");render()}
+setInterval(()=>{const P=S.play;if(!P||!P.clock||!P.clock.at||P.over)return;const c=turnOf(P.tip),left=P.clock[c]-(Date.now()-P.clock.at),el=$("clk"+c);if(el&&S.tab==="play"){el.textContent=fmt(left);el.classList.toggle("low",left<20000)}if(left<=0&&P.mode!=="online"){P.clock[c]=0;endGame({r:c==="w"?"0-1":"1-0",why:"time"})}},100);
 
 const sw=(id,t)=>`<label class="rw"><span>${t}</span><input type="checkbox" class="sw" id="${id}" ${S.set[id]?"checked":""}></label>`;
 const switches=()=>`<div class="rows">${sw("sMe","Rate my moves")}${sw("sOpp","Rate the opponent's moves")}${sw("sBar","Evaluation bar")}</div>`;
-function setupHtml(){const s=S.set;return`${seg("mode",[["cpu","Computer"],["friend","Two players"]],s.mode)}<div class="rows">${s.mode==="cpu"?`<button class="rw" data-a="oppset"><span>Opponent</span><em>${s.opp==="auto"?"Adapts to me, ":""}${oppElo()}</em>${I("next")}</button>
+function setupHtml(){const s=S.set;return`${seg("mode",[["cpu","Computer"],...(remote.on?[["online","Online"]]:[]),["friend","Same phone"]],s.mode)}${s.mode==="online"?'<p class="dim">You are paired with the next person looking for a game. 10 minutes each, unrated. The other player only sees "Opponent".</p>':""}<div class="rows">${s.mode==="online"?"":s.mode==="cpu"?`<button class="rw" data-a="oppset"><span>Opponent</span><em>${s.opp==="auto"?"Adapts to me, ":""}${oppElo()}</em>${I("next")}</button>
  <div class="rw"><span>I play</span><span class="cols">${[["w","White"],["r","Random"],["b","Black"]].map(([k,t])=>`<button data-a="side" data-v="${k}" class="c${k}" aria-pressed="${s.side===k}" aria-label="${t}"></button>`).join("")}</span></div>${sw("rated","Rated")}`:`<div class="rw"><span>Clock</span><select id="tc" aria-label="Clock">${Object.entries(TC).map(([k,t])=>`<option value="${k}" ${k===s.tc?"selected":""}>${t}</option>`).join("")}</select></div>`}</div>`}
 function oppSheet(){T.sh="opp";const s=S.set,l=LEVELS[s.lv];sheet("Opponent",`${seg("opp",[["auto","Adapts to me"],["fixed","I choose"]],s.opp)}${s.opp==="auto"?`<p class="dim">Next opponent: ${adaptive()}. It follows your rating and last results.</p>`:`<label class="f"><span>${l.n} <small>${l.elo}</small></span><input type="range" id="lv" min="0" max="${LEVELS.length-1}" value="${s.lv}" aria-label="Computer strength"></label>`}<button class="btn pri" data-a="oppdone">Done</button>`)}
-function renderPlay(){const P=S.play;
- if(!P){const s=S.set,b=s.mode==="cpu"&&s.side==="b";drawBoard({fen:START},{flip:b});drawEval(false);$("sTop").hidden=$("sBot").hidden=true;$("panel").innerHTML=setupHtml();$("act").innerHTML='<button class="btn pri" data-a="start">Play</button>';return}
- const n=P.tree.cur,tip=n===P.tip,ev=n.ev,cpu=P.mode==="cpu",vis=n.par&&n.r&&showsN(n),arrows=[],marks=[],mine=!P.over&&tip&&(!cpu||turnOf(n)===P.side),w=whyNode();
+function renderPlay(){const P=S.play;if(T.find)return renderFind();
+ if(!P){const s=S.set,b=s.mode==="cpu"&&s.side==="b";drawBoard({fen:START},{flip:b});drawEval(false);$("sTop").hidden=$("sBot").hidden=true;$("panel").innerHTML=setupHtml();$("act").innerHTML='<button class="btn pri" data-a="start">'+goText()+"</button>";return}
+ const n=P.tree.cur,tip=n===P.tip,ev=n.ev,cpu=P.mode==="cpu",vis=n.par&&n.r&&showsN(n),arrows=[],marks=[],mine=!P.over&&tip&&(!vs(P)||turnOf(n)===P.side),w=whyNode();
  if(tip&&P.hint&&ev&&ev.best){if(P.hint>1)arrows.push([ev.best,"#37a3d8"]);else marks.push(ev.best.slice(0,2))}
  else if(P.why&&w&&w.r&&w.r.best&&NOTED.slice(2).includes(w.r.cls))arrows.push([w.r.best,"#7fa85c"]);
  const duo=cpu&&tip&&!P.over&&n.par&&n.par.par&&turnOf(n)===P.side&&n.par.r&&showsN(n.par)?n.par:null;
  drawBoard(n,{flip:P.flip,legal:mine,badge:vis?n.r.cls:null,badge2:duo&&duo.to!==n.to&&duo.to!==n.from?[duo.to,duo.r.cls]:null,arrows,marks});drawEval(cpu&&S.set.sBar?ev||null:false);
- const nm=c=>!cpu?[c==="w"?"White":"Black",""]:c===P.side?["You",P.over&&P.delta!=null?String(P.rt+P.delta):String(P.rt||myRating())]:["Computer",String(P.elo)],left=c=>P.clock?P.clock[c]-(P.clock.at&&turnOf(P.tip)===c?Date.now()-P.clock.at:0):null,bot=P.flip?"b":"w",top=P.flip?"w":"b";
+ const nm=c=>P.mode==="online"?[c===P.side?"You":"Opponent",""]:!cpu?[c==="w"?"White":"Black",""]:c===P.side?["You",P.over&&P.delta!=null?String(P.rt+P.delta):String(P.rt||myRating())]:["Computer",String(P.elo)],left=c=>P.clock?P.clock[c]-(P.clock.at&&turnOf(P.tip)===c?Date.now()-P.clock.at:0):null,bot=P.flip?"b":"w",top=P.flip?"w":"b";
  for(const[el,c]of[[$("sTop"),top],[$("sBot"),bot]])strip(el,n,c,...nm(c),{clk:left(c),on:P.clock&&turnOf(P.tip)===c&&!P.over,think:P.think&&c!==P.side});
  const nodes=P.tree.main();let H=nodes.length?`<div class="mv">${moveBtns(nodes,n,true,showsN)}</div>`:"";
- if(P.over){const won=P.over.r==="½-½"?"Draw":!cpu?(P.over.r==="1-0"?"White wins":"Black wins"):(P.over.r==="1-0")===(P.side==="w")?"You won":"You lost";
+ if(P.over){const won=P.over.r==="*"?"Game ended":P.over.r==="½-½"?"Draw":!vs(P)?(P.over.r==="1-0"?"White wins":"Black wins"):(P.over.r==="1-0")===(P.side==="w")?"You won":"You lost";
   H+=`<div class="end"><h2>${won}</h2><p class="dim">${P.over.why.replace(/^./,c=>c.toUpperCase())}${P.delta!=null?` · rating ${P.rt+P.delta} (${P.delta>=0?"+":""}${P.delta})`:""}</p><div class="row"><button class="btn pri" data-a="review">Review</button><button class="btn" data-a="rematch">New game</button></div><button class="btn sm" data-a="copygame"><span>Copy game</span></button></div>`}
+ if(live(P))H+=netHtml(P);
  if(P.why)H+=w?sayMove(w):'<p class="dim">Play a move first.</p>';
  $("panel").innerHTML=H;scrollOn();
- act([["pmenu","more","Menu"],...(P.over||P.rated||!cpu?(!cpu&&!P.over?[["undo","undo","Take back",{off:!P.tip.par}]]:[]):[["undo","undo","Take back",{off:!P.tip.par}],["hint","bulb","Hint",{off:!mine}]]),...(cpu||P.over?[["why","ask","Explain the last move",{on:P.why}]]:[]),["prev","prev","Back",{off:!n.par}],["next","next","Forward",{off:!n.kids[0]}]])}
+ act([["pmenu","more","Menu"],...(P.over||P.rated||!cpu?(P.mode==="friend"&&!P.over?[["undo","undo","Take back",{off:!P.tip.par}]]:[]):[["undo","undo","Take back",{off:!P.tip.par}],["hint","bulb","Hint",{off:!mine}]]),...(cpu||P.over?[["why","ask","Explain the last move",{on:P.why}]]:[]),["prev","prev","Back",{off:!n.par}],["next","next","Forward",{off:!n.kids[0]}]])}
+/* ---------- online games ---------- */
+/* Pairing by the server with whoever is looking at the same moment. The server never sends a name or a rating. */
+let finder=null,net=null;const nap=ms=>new Promise(z=>setTimeout(z,ms));
+function stopFind(){const f=finder;finder=null;T.find=null;if(f&&f.id)remote.call("POST","/act",JSON.stringify({id:f.id,do:"cancel"})).catch(()=>{})}
+async function findGame(){stopFind();const f=finder={id:null},t0=Date.now();T.find={msg:""};S.tab="play";render();$("main").scrollTop=0;
+ while(finder===f){if(!document.hidden){let g=null;try{g=await remote.call("POST","/match","{}")}catch(e){T.find&&finder===f&&(T.find.msg=e.status===507?"Too many games are running. Trying again.":"The server cannot be reached. Trying again.")}
+   if(finder!==f){if(g&&g.st===0)remote.call("POST","/act",JSON.stringify({id:g.id,do:"cancel"})).catch(()=>{});return}
+   if(g&&g.st===1){finder=null;T.find=null;return startOnline(g)}
+   if(g){f.id=g.id;T.find.msg=""}
+   if(Date.now()-t0>3e5){stopFind();T.find={none:true};if(S.tab==="play")render();return}
+   if(S.tab==="play")render()}
+  await nap(3000)}}
+function renderFind(){drawBoard({fen:START},{flip:false});drawEval(false);$("sTop").hidden=$("sBot").hidden=true;const f=T.find;
+ $("panel").innerHTML=f.none?`<div class="end"><h2>No one is looking right now</h2><p class="dim">Both players need to search at the same time.</p><button class="btn pri" data-a="start">Search again</button><button class="btn" data-a="findcpu">Play the computer</button></div>`:`<div class="end" role="status"><h2>Looking for an opponent</h2><p class="dim">${esc(f.msg||"The game starts as soon as someone else searches. Keep the app open.")}</p><div class="wait"></div><button class="btn" data-a="findoff">Cancel</button></div>`;act([])}
+function startOnline(g){E.drop("cpu");E.drop("live");closeSheet();const tree=new Tree(),P=S.play={id:"o"+g.id.replace(/-/g,"").slice(0,14),t:Date.now(),mode:"online",side:g.side,rated:false,rt:myRating(),tree,tip:tree.cur,flip:g.side==="b",over:null,clock:{w:g.w,b:g.b,inc:0,at:null},net:{id:g.id,v:-1,n:0}};
+ S.tab="play";T.run=null;netApply(P,g);snd("ok");save();render();$("main").scrollTop=0;netLoop(P)}
+/* bring this phone in line with what the server knows */
+function netApply(P,g,force){if(S.play!==P||P.over)return;if(!(g.st>0)){endGame({r:"*",why:"this game is no longer available"});return}if(g.v<P.net.v)return;
+ Object.assign(P.net,{v:g.v,n:g.n,draw:g.draw,away:g.away,off:false});const A=g.moves?g.moves.split(" "):[],L=P.tree.main().map(n=>n.san);let k=0;while(k<A.length&&k<L.length&&A[k]===L[k])k++;
+ const own=L.length-k===1&&k===A.length&&(k%2?"b":"w")===P.side&&g.st===1&&!force; /* my last move is still on its way */
+ if(!own&&k<L.length){P.tree=Tree.from({m:A});P.tip=P.tree.cur}else for(const s of A.slice(k)){P.tree.cur=P.tip;const n=P.tree.add(s);if(!n)break;P.tip=n;sndFor(n)}
+ if(!own)P.clock={w:g.w,b:g.b,inc:0,at:g.st===1?Date.now():null};P.t=Date.now();if(g.st===2)endGame({r:g.res,why:g.why});else{save();if(S.tab==="play"&&!board.drag)render()}}
+async function netLoop(P){if(net&&net.P===P)return;const me=net={P,ac:null};
+ while(net===me&&S.play===P&&live(P)){const L=P.tree.main(),send=L.length>P.net.n,ac=me.ac=new AbortController(),t=setTimeout(()=>ac.abort(),send?1e4:3e4);me.wait=!send;let bad=null;
+  try{const g=send?await remote.call("POST","/move",JSON.stringify({id:P.net.id,n:P.net.n,san:L[P.net.n].san}),{},ac.signal):await remote.call("GET",`/game?id=${P.net.id}&v=${P.net.v}`,null,{},ac.signal);if(net===me)netApply(P,g,P.net.fix);P.net.fix=false}catch(e){bad=e}
+  clearTimeout(t);if(!bad||me.kick){me.kick=false;continue}
+  if(bad.status===404){netApply(P,{st:-1});break}if(bad.status===400&&send){P.net.fix=true;P.net.n=1e9;P.net.v=-1;continue}
+  if(S.play===P&&net===me){P.net.off=true;if(S.tab==="play"&&!board.drag)render();await nap(2000)}}
+ if(net===me)net=null}
+function netKick(){const P=S.play;if(!live(P))return;if(net&&net.P===P){if(net.wait){net.kick=true;net.ac.abort()}}else netLoop(P)}
+const netSend=(P,what)=>remote.call("POST","/act",JSON.stringify({id:P.net.id,do:what}));
+async function netAct(what){const P=S.play;if(!live(P))return;try{netApply(P,await netSend(P,what))}catch(e){if(e.status===404)netApply(P,{st:-1});else{P.net.off=true;render()}}}
+function netHtml(P){const N=P.net;return N.off?'<p class="dim" role="status">Connection lost. Trying again.</p>':N.draw==="opp"?`<div class="end" role="status"><p>Your opponent offers a draw.</p><div class="row"><button class="btn pri" data-a="netdraw">Accept</button><button class="btn" data-a="netnodraw">Decline</button></div></div>`:N.away?`<div class="end" role="status"><p>Your opponent has left the game.</p><button class="btn pri" data-a="netclaim">Claim the win</button></div>`:N.draw==="me"?'<p class="dim">You offered a draw.</p>':P.tip.ply<2?`<p class="dim">You play ${NAME[P.side]}.</p>`:""}
+
 /* the move a comment is about: my own last move, or the one on screen. In a rated game, only my moves */
-function whyNode(){const P=S.play,n=P.tree.cur;if(!n.par)return null;const own=x=>P.mode!=="cpu"||turnOf(x.par)===P.side;if(!P.over&&n===P.tip&&!own(n))return n.par.par?n.par:null;return own(n)||P.over||!P.rated?n:null}
+function whyNode(){const P=S.play,n=P.tree.cur;if(!n.par)return null;const own=x=>!vs(P)||turnOf(x.par)===P.side;if(!P.over&&n===P.tip&&!own(n))return n.par.par?n.par:null;return own(n)||P.over||!P.rated?n:null}
 
 /* ---------- analyse ---------- */
 function openAn(tree,o={}){E.drop("an");E.drop("rev");S.an={tree,flip:!!o.flip,view:o.view||"pos",names:o.names||null,me:o.me||null,gid:o.gid||null,rt:o.rt||myRating(),sum:o.sum||null};S.tab="an";save();render();think();if(S.an.view==="game"&&S.an.tree.main().length&&S.an.tree.main().every(n=>n.r))talkGame(S.an);$("main").scrollTop=0}
@@ -252,7 +289,7 @@ function sayPosition(n){HL=[];const c=n.cm&&n.cm.position,s=n.fx&&n.fx.st;return
  ${s&&(s.plans.w.length||s.plans.b.length)?`<details ${T.pl?"open":""} id="pls"><summary>Plans for both sides</summary>${["w","b"].map(c=>s.plans[c].length?`<h3>${NAME[c]}</h3>${s.plans[c].slice(0,3).map(p=>`<button class="pl" data-a="hl" data-v="${hl(p)}"><b>${esc(p.t)}</b><span>${esc(p.d)}</span></button>`).join("")}`:"").join("")}</details>`:""}`}
 /* everything the comment needs, computed at fixed depth. null if the player moved on */
 async function facts(n,owner="coach"){
- if(n.fx)return n.fx;if(!await evalNode(n,owner))return null;const ctx=S.tab==="play"?S.play:S.an,g=new Chess(n.fen),x={rating:ctx&&ctx.rt||myRating(),me:S.tab==="play"?(S.play.mode==="cpu"?S.play.side:null):S.an.me||null,ev:n.dv||n.ev};
+ if(n.fx)return n.fx;if(!await evalNode(n,owner))return null;const ctx=S.tab==="play"?S.play:S.an,g=new Chess(n.fen),x={rating:ctx&&ctx.rt||myRating(),me:S.tab==="play"?(vs(S.play)?S.play.side:null):S.an.me||null,ev:n.dv||n.ev};
  if(!g.isGameOver()){if(!g.inCheck()){let f=flipFen(n.fen);try{new Chess(f)}catch(e){f=null}if(f&&!(x.threat=await E.search(f,{depth:11,owner})))return null}
   const t=tempting(n.fen,x.ev);if(t.length&&!(x.tempt=await E.search(n.fen,{depth:12,mpv:t.length,moves:t,owner})))return null}
  x.pr=prior(n);x.st=strategy(n.fen,x.ev,x.threat,x.pr);if(n.par){if(!await judge(n,owner,x.rating)||!await evalNode(n.par,owner))return null;x.last={fen:n.par.fen,pr:prior(n.par),u:n.from+n.to+(n.promo||""),cls:n.r.cls,bestU:n.r.best,txt:n.r.txt,bestPv:n.par.ev.lines[0].pv[0]===n.r.best?n.par.ev.lines[0].pv:[n.r.best]}}return n.fx=x}
@@ -305,7 +342,7 @@ function loadText(t){t=t.trim();if(!t)return"Paste a game or a position first.";
 /* The game as plain text to paste in a chat: players, moves with their marks, comments, and the position on screen */
 const MARK={brilliant:"!!",great:"!",inaccuracy:"?!",mistake:"?",miss:"?",blunder:"??"};
 function gameText(){const P=S.tab==="play"?S.play:null,A=P?null:S.an,t=(P||A).tree,N=t.main(),g=A&&S.games.find(x=>x.id===A.gid),cpu=P&&P.mode==="cpu",hide=P&&P.rated&&!P.over;
- const nm=P?{w:cpu?(P.side==="w"?`Me (${P.rt||myRating()})`:`Computer (${P.elo})`):"White",b:cpu?(P.side==="b"?`Me (${P.rt||myRating()})`:`Computer (${P.elo})`):"Black"}:A.names||{w:"White",b:"Black"},me=P?(cpu?P.side:null):A.me,over=P?P.over:g&&g.r&&g.r!=="*"?g:A.res&&A.res!=="*"?{r:A.res}:null;
+ const nm=P&&P.mode==="online"?{w:P.side==="w"?"Me":"Opponent",b:P.side==="b"?"Me":"Opponent"}:P?{w:cpu?(P.side==="w"?`Me (${P.rt||myRating()})`:`Computer (${P.elo})`):"White",b:cpu?(P.side==="b"?`Me (${P.rt||myRating()})`:`Computer (${P.elo})`):"Black"}:A.names||{w:"White",b:"Black"},me=P?(vs(P)?P.side:null):A.me,over=P?P.over:g&&g.r&&g.r!=="*"?g:A.res&&A.res!=="*"?{r:A.res}:null;
  let o=`Chess Companion game\n${nm.w} vs ${nm.b}.${me?` I play ${NAME[me]}.`:""} ${over?`Finished: ${over.r}${over.why?", "+over.why:""}`:"Not finished"}.\n\n`;if(t.root.fen!==START)o+=`Start position: ${t.root.fen}\n`;
  const mk=n=>n.san+(!hide&&n.r&&MARK[n.r.cls]||"");o+=numbered(t.root.fen,N.map(mk)).replace(/(\d)\.(?=[^.\s])/g,"$1. ")||"No move yet";
  const c=hide?[]:N.filter(n=>n.r&&MARK[n.r.cls]);if(c.length)o+="\n\nWhat the app says:\n"+c.map(n=>{const b=n.par.ev&&n.par.ev.lines[0];return`${moveNo(n)} ${KN(n.r.cls)}${b?` (${score(b)} to ${score(n.r.sc)})`:""}: ${n.r.old?"":n.r.txt}${n.cm&&n.cm.move&&n.cm.move.ai?` Coach: ${n.cm.move.txt}`:""}`}).join("\n");
@@ -418,15 +455,15 @@ function go(n){if(!n)return;E.drop("coach");if(S.tab==="play"){S.play.tree.cur=n
 const tree=()=>S.tab==="play"?S.play&&S.play.tree:S.tab==="an"?S.an.tree:null;
 async function copy(t,b){try{await navigator.clipboard.writeText(t);(b.querySelector("span")||b).textContent="Copied"}catch(e){sheet("Copy this text",`<textarea readonly id="cp">${esc(t)}</textarea>`);$("cp").select()}}
 const ACT={
- close:closeSheet,start(){guard(()=>{closeSheet();newGame()})},leave(){closeSheet();const P=S.play;endGame({r:P.side==="w"?"0-1":"1-0",why:"resignation"});const f=T.then;T.then=null;f&&f()},opp:v=>{S.set.opp=v;save("set");oppSheet()},oppset(){T.back=$("dlg").open;oppSheet()},oppdone(){T.sh="";T.back?sheetSetup():closeSheet()},settings:()=>settings(),look:v=>{S.set.look=v;applySet();save("set");settings()},
+ close:closeSheet,start(){guard(()=>{closeSheet();S.set.mode==="online"&&remote.on?findGame():newGame()})},findoff(){stopFind();S.tab="play";render()},findcpu(){stopFind();S.set.mode="cpu";save("set");newGame()},netdraw(){closeSheet();netAct("draw")},netnodraw:()=>netAct("nodraw"),netclaim:()=>netAct("claim"),leave(){closeSheet();const P=S.play;if(live(P))netSend(P,"resign").catch(()=>{});endGame({r:P.side==="w"?"0-1":"1-0",why:"resignation"});const f=T.then;T.then=null;f&&f()},opp:v=>{S.set.opp=v;save("set");oppSheet()},oppset(){T.back=$("dlg").open;oppSheet()},oppdone(){T.sh="";T.back?sheetSetup():closeSheet()},settings:()=>settings(),look:v=>{S.set.look=v;applySet();save("set");settings()},
  why(){const P=S.play;P.why=!P.why;render();const w=P.why&&whyNode();if(w)talk(w,"move")},explain(){const n=S.an.tree.cur;S.an.view="pos";n.open=!n.open;render();if(n.open)talk(n,"position")},
  rg:v=>{RG=v;const y=$("main").scrollTop;render();$("main").scrollTop=y},coachset:()=>coachSheet(),cprov:v=>coachSheet(v),coachsave:(v,b)=>coachSave(b),coachoff(){coachAI.cfg={p:"off"};closeSheet();render()},coachsite(){coachAI.cfg=null;coachAI.cache.clear();closeSheet();render()},nameset:()=>nameSheet(),async nameoff(){store();try{await remote.leave()}catch(e){const m=$("nmerr");if(m)m.textContent="You need to be online to sign out.";return}remote.user=null;openSlot();status("guest");closeSheet();render();if(S.tab==="play"&&S.play){liveEval(S.play.tip);cpuTurn()}},
  mode:v=>{S.set.mode=v;setupRefresh()},side:v=>{S.set.side=v;setupRefresh()},tc:v=>{S.set.tc=v;setupRefresh()},
  rematch(){sheetSetup()},undo:takeBack,hint,prev(){const t=tree();if(t&&t.cur.par)go(t.cur.par)},next(){const t=tree();if(t&&t.cur.kids[0]){const n=t.cur.kids[0];sndFor(n);go(n)}},
  first(){go(tree().root)},flip(){S.an.flip=!S.an.flip;save();render()},pflip(){S.play.flip=!S.play.flip;closeSheet();render()},
- pmenu(){const P=S.play;sheet("Game",`${P.mode==="cpu"?switches():""}<div class="rows"><button class="rw" data-a="pflip"><span>Turn the board</span></button>${P.rated&&!P.over?"":`<button class="rw" data-a="anplay"><span>Analyse</span></button>`}${P.over?"":`${P.mode==="friend"?`<button class="rw" data-a="draw"><span>Agree a draw</span></button>`:""}<button class="rw" data-a="resign"><span>Resign</span></button>`}<button class="rw" data-a="copygame"><span>Copy game</span></button><button class="rw" data-a="rematch"><span>New game</span></button></div>`)},copygame:(v,b)=>copy(gameText(),b),
- resign(){closeSheet();const P=S.play,c=P.mode==="friend"?turnOf(P.tip):P.side;endGame({r:c==="w"?"0-1":"1-0",why:"resignation"})},draw(){closeSheet();endGame({r:"½-½",why:"agreement"})},
- anplay(){closeSheet();const P=S.play,t=Tree.from(P.tree.pack()),k=P.tree.cur.ply;t.cur=k?t.main()[k-1]:t.root;openAn(t,{flip:P.flip,me:P.mode==="cpu"?P.side:null})},
+ pmenu(){const P=S.play;sheet("Game",`${P.mode==="cpu"?switches():""}<div class="rows"><button class="rw" data-a="pflip"><span>Turn the board</span></button>${(P.rated||live(P))&&!P.over?"":`<button class="rw" data-a="anplay"><span>Analyse</span></button>`}${P.over?"":`${P.mode==="friend"?`<button class="rw" data-a="draw"><span>Agree a draw</span></button>`:""}${live(P)&&!P.net.draw?`<button class="rw" data-a="netdraw"><span>Offer a draw</span></button>`:""}<button class="rw" data-a="resign"><span>Resign</span></button>`}<button class="rw" data-a="copygame"><span>Copy game</span></button><button class="rw" data-a="rematch"><span>New game</span></button></div>`)},copygame:(v,b)=>copy(gameText(),b),
+ resign(){closeSheet();if(live(S.play))return netAct("resign");const P=S.play,c=P.mode==="friend"?turnOf(P.tip):P.side;endGame({r:c==="w"?"0-1":"1-0",why:"resignation"})},draw(){closeSheet();endGame({r:"½-½",why:"agreement"})},
+ anplay(){closeSheet();const P=S.play,t=Tree.from(P.tree.pack()),k=P.tree.cur.ply;t.cur=k?t.main()[k-1]:t.root;openAn(t,{flip:P.flip,me:vs(P)?P.side:null})},
  review(){const g=S.play.id;if(S.games.some(x=>x.id===g)){openGame(g);review()}else ACT.anplay()},review2:review,stoprev(){S.an.rev=null;E.drop("rev");render();think()},
  kline:keyLine,kprev(){keyStep(-1)},knext(){keyStep(1)},view:v=>{S.an.view=v;T.kp=null;save();render();if(v!=="game")think();if(v==="game"){const N=S.an.tree.main();if(N.length&&N.every(n=>n.r))talkGame(S.an)}},hl:v=>{T.pl=true;const h=HL[v];S.an.hl=S.an.hl===h?null:h;const y=$("panel");render();$("main").scrollTo({top:0,behavior:"smooth"})},
  cand:v=>{if(!v)return;onMove(v.slice(0,2),v.slice(2,4),v[4])},copypgn:(v,b)=>copy(pgn(S.an),b),copyfen:(v,b)=>copy(S.an.tree.cur.fen,b),
@@ -445,13 +482,13 @@ const ACT={
  quit(){T.run=null;render()},learn(){runLine(T.run.l,"learn",T.run.queue)},drill(){runLine(T.run.l,"drill",T.run.queue)},again(){runLine(T.run.l,T.run.mode,T.run.queue)},rback,rnext,
  playon(){const l=T.run.l;guard(()=>{T.run=null;newGame({mode:"cpu",side:l.side,moves:l.moves.map(m=>m.s)})})},anline(){const l=T.run.l;T.run=null;openAn(Tree.from({m:l.moves.map(m=>m.s)}),{flip:l.side==="b"})},
  gopen:(v,b)=>openGame(v,b.dataset.p!=null?+b.dataset.p:null),goplay(){S.tab="play";render()},pset:v=>{S.set.pieces=v;applySet();save("set");settings()},theme:v=>{S.set.theme=v;applySet();save("set");settings()}};
-const setupRefresh=()=>{save("set");if($("dlg").open)sheetSetup();else render()},sheetSetup=()=>{T.sh="";sheet("New game",setupHtml()+'<button class="btn pri" data-a="start">Play</button>')};
+const setupRefresh=()=>{save("set");if($("dlg").open)sheetSetup();else render()},sheetSetup=()=>{T.sh="";sheet("New game",setupHtml()+`<button class="btn pri" data-a="start">${goText()}</button>`)},goText=()=>S.set.mode==="online"&&remote.on?"Find an opponent":"Play";
 function settings(){T.sh="";const s=S.set,C={green:["#eef0e2","#7b9e64"],walnut:["#f0e0c6","#b0835a"],blue:["#e6ebf0","#7394b3"],slate:["#e4e6e5","#8d9692"]};sheet("Settings",`<div class="rows"><button class="rw" data-a="nameset"><span>${remote.user?esc(remote.user.name):"Guest"}<small id="syst">${syncText()}</small></span><em>${remote.user?"Account":remote.on?"Add a name":""}</em>${I("next")}</button><label class="rw"><span>Rating</span><input type="number" id="rat" min="100" max="2900" step="10" inputmode="numeric" value="${myRating()}"></label>
  <div class="rw"><span>Look</span>${seg("look",[["auto","Auto"],["light","Light"],["dark","Dark"]],s.look)}</div><div class="rw"><span>Board</span><span class="sws">${Object.entries(C).map(([k,c])=>`<button data-a="theme" data-v="${k}" aria-pressed="${s.theme===k}" aria-label="${k} board" style="background:repeating-conic-gradient(${c[1]} 0 25%,${c[0]} 0 50%) 0 0/50% 50%"></button>`).join("")}</span></div>
  <label class="rw"><span>Pieces</span><select id="pcset">${[["modern","Modern"],["rounded","Rounded"],["classic","Classic"]].map(([k,t])=>`<option value="${k}" ${k===s.pieces?"selected":""}>${t}</option>`).join("")}</select></label><label class="rw"><span>Sounds</span><input type="checkbox" class="sw" id="snd" ${s.sound?"checked":""}></label></div>
  <h3>During a game</h3>${switches()}
  <div class="rows"><button class="rw" data-a="coachset"><span>AI coach</span><em>${coachAI.cfg?esc(coachAI.cfg.n):"Not connected"}</em>${I("next")}</button></div>
- <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored in the same search, then turned into expected points for your rating. Points lost: excellent up to 0.02, good up to 0.05, inaccuracy up to 0.10, mistake up to 0.20, blunder above. These are the cutoffs Chess.com publishes; its curve is not public, so this one is built from Lichess games. Losing a piece or allowing checkmate is a blunder. A miss is a good chance let go without becoming worse.</p></details><p class="dim">Version of 27 December 2026, 16:45</p>
+ <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored in the same search, then turned into expected points for your rating. Points lost: excellent up to 0.02, good up to 0.05, inaccuracy up to 0.10, mistake up to 0.20, blunder above. These are the cutoffs Chess.com publishes; its curve is not public, so this one is built from Lichess games. Losing a piece or allowing checkmate is a blunder. A miss is a good chance let go without becoming worse.</p></details><p class="dim">Version of 27 December 2026, 17:30</p>
  <details><summary>Credits</summary><p class="dim"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js 18</a> (GPLv3), <a href="https://lichess.org/api" target="_blank" rel="noopener">Lichess cloud evaluations</a>, <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener">Lichess openings</a> (CC0), move percentages from 2.5 million games of the <a href="https://database.lichess.org" target="_blank" rel="noopener">Lichess database</a>, November 2026 (CC0), <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD). Pieces: Staunty and Tatiana by sadsnake1 (CC BY-NC-SA 4.0), Classic by Colin M.L. Burnett (GPLv2+). Not affiliated with Chess.com or Lichess.</p></details>`)}
 function applySet(){document.documentElement.dataset.board=S.set.theme;document.documentElement.dataset.pieces=S.set.pieces;if(S.set.look==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=S.set.look;MY_RATING=myRating()}
 function nameSheet(){T.sh="";const u=remote.user;if(!remote.on)return sheet("Account",'<p>Accounts are not switched on yet. Your progress is kept on this device.</p>');
@@ -473,8 +510,9 @@ function render(){NR=[];const t=S.tab,q=$("askq"),keep=q&&{v:q.value,f:document.
  const solo=t==="games"||(t==="open"&&!T.run);$("stage").hidden=solo;$("main").classList.toggle("solo",solo);
  t==="play"?renderPlay():t==="an"?renderAn():t==="open"?renderOpen():renderGames();const p=$("askq");if(p&&keep){p.value=keep.v;if(keep.f)p.focus()}}
 function boot(){let o=null;try{o=JSON.parse(localStorage.getItem(slot()))}catch(e){}try{restore(o)}catch(e){console.warn(e)}applySet();render();E.load();doSync();
- if(S.tab==="an")think();if(S.tab==="play"&&S.play){liveEval(S.play.tip);cpuTurn()}}
-document.addEventListener("visibilitychange",()=>{if(document.hidden){store();if(remote.user)doSync()}else if(Date.now()-sync.at>20000)doSync()});
+ if(S.tab==="an")think();if(S.tab==="play"&&S.play){liveEval(S.play.tip);cpuTurn()}netKick()}
+document.addEventListener("visibilitychange",()=>{if(document.hidden){store();if(remote.user)doSync()}else{netKick();if(Date.now()-sync.at>20000)doSync()}});
+window.addEventListener("online",netKick);
 boot();
 if("serviceWorker"in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 }

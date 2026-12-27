@@ -1,4 +1,5 @@
-/* Server for the chess app: accounts by name, linked devices, saved progress, and the AI coach.
+import { play, playTables } from "./play.js";
+/* Server for the chess app: accounts by name, linked devices, saved progress, online games, and the AI coach.
    There are no passwords: whoever types a name opens that account. Keep nothing sensitive here. */
 const SITE = "https://kilianrouge.github.io";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -13,7 +14,8 @@ const tables = db => ready ||= db.batch([
   db.prepare("CREATE TABLE IF NOT EXISTS users (slug TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT, rev INTEGER NOT NULL DEFAULT 0, updated INTEGER)"),
   db.prepare("CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, slug TEXT NOT NULL, seen INTEGER)"),
   db.prepare("CREATE INDEX IF NOT EXISTS by_user ON devices (slug)"),
-  db.prepare("CREATE TABLE IF NOT EXISTS usage (day INTEGER NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, who))")
+  db.prepare("CREATE TABLE IF NOT EXISTS usage (day INTEGER NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, who))"),
+  ...playTables(db)
 ]).catch(e => { ready = null; throw e; });
 
 /* "Kilian", " kilian " and "KILIAN" are the same account */
@@ -62,11 +64,12 @@ export default {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const path = new URL(req.url).pathname.replace(/\/+$/, ""), route = req.method + " " + path;
     try {
-      if (!["GET /me", "POST /join", "POST /leave", "PUT /data", "POST /coach"].includes(route)) return reply(404, { error: "not found" });
+      if (!["GET /me", "POST /join", "POST /leave", "PUT /data", "POST /coach", "POST /match", "GET /game", "POST /move", "POST /act"].includes(route)) return reply(404, { error: "not found" });
       const device = req.headers.get("X-Device") || "", db = env.DB, now = Date.now();
       if (!/^[a-f0-9-]{32,40}$/.test(device)) return reply(400, { error: "bad device" });
       await tables(db);
       if (route === "POST /coach") return req.headers.get("Origin") === SITE ? await coach(req, env, now) : reply(403, { error: "origin" });
+      if (/ \/(match|game|move|act)$/.test(route)) return req.headers.get("Origin") === SITE ? await play(route, req, db, device, reply) : reply(403, { error: "origin" });
       if (route === "GET /me") return await account(db, device, !!env.AI);
       if (route === "POST /leave") { await db.prepare("DELETE FROM devices WHERE id = ?").bind(device).run(); return reply(200, { name: null }); }
       if (route === "POST /join") {

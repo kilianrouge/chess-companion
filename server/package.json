@@ -1,6 +1,7 @@
 {
   "name": "chess-companion-server",
   "private": true,
+  "type": "module",
   "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
   "devDependencies": { "wrangler": "^4.0.0" },
   "cloudflare": { "bindings": {

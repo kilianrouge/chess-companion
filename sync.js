@@ -5,7 +5,7 @@ class Remote{
  get device(){let d="";try{d=localStorage.getItem(this.k)||"";if(!d){d=crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem(this.k,d)}}catch(e){d=this.tmp=this.tmp||[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("")}return d}
  get user(){try{return JSON.parse(localStorage.getItem(this.u))||null}catch(e){return null}}
  set user(v){try{v?localStorage.setItem(this.u,JSON.stringify(v)):localStorage.removeItem(this.u)}catch(e){}}
- async call(method,path,body,head={}){const r=await fetch(SERVER.replace(/\/+$/,"")+path,{method,cache:"no-store",headers:{"X-Device":this.device,...(body!=null?{"Content-Type":"application/json"}:{}),...head},body});if(!r.ok){const e=Error("server "+r.status);e.status=r.status;throw e}return r.json()}
+ async call(method,path,body,head={},signal){const r=await fetch(SERVER.replace(/\/+$/,"")+path,{method,cache:"no-store",signal,headers:{"X-Device":this.device,...(body!=null?{"Content-Type":"application/json"}:{}),...head},body});if(!r.ok){const e=Error("server "+r.status);e.status=r.status;throw e}return r.json()}
  me(){return this.call("GET","/me")}
  join(name){return this.call("POST","/join",JSON.stringify({name}))}
  leave(){return this.call("POST","/leave","{}")}

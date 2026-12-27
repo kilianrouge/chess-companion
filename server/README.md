@@ -1,6 +1,6 @@
 # Server
 
-A Cloudflare Worker with a small database. It stores accounts by name, their devices and progress, and runs the AI coach on Cloudflare's own models. The free Cloudflare plan is enough, and there is no key or passphrase to enter.
+A Cloudflare Worker with a small database. It stores accounts by name, their devices and progress, pairs players for online games, and runs the AI coach on Cloudflare's own models. The free Cloudflare plan is enough, and there is no key or passphrase to enter.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kilianrouge/chess-companion/tree/main/server)
 
@@ -12,3 +12,5 @@ A Cloudflare Worker with a small database. It stores accounts by name, their dev
 Limits set in `src/index.js`: 300 accounts, 20 devices per account, 80 coach answers a day per person and 380 in total. When they are used up, the app goes back to its own comments until the next day.
 
 The coach model is Gemma 4 26B. Its instructions are fixed on the server, so the address cannot be used for anything else than chess comments.
+
+Online games (`src/play.js`): two people searching at the same time are paired. The server keeps the clocks, checks every move, and never tells a player who the other one is. Finished games are deleted from the server after a day; each player keeps their own copy in the app.
