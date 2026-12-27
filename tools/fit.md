@@ -16,11 +16,17 @@ Lichess's own computer verdicts (2,085 moves). Each move was scored by the app's
 
 ## Opponent strength
 
-From 1320 up the opponent is Stockfish's UCI_Elo setting. Below, each level was placed by matches (tools/ladder.js, 44 games per pair,
-fixed openings): deck -300 plays about 300, -200 about 410, -100 about 760, 0 about 1120, 50 about 1340, with Stockfish 1320 as the anchor.
-Expect an uncertainty of 50 to 100 points, more below 400. Stockfish's scale comes from engine matches, so it is not Chess.com's.
+The opponent is Maia (CSSLab, University of Toronto) with a quick Stockfish look that rules out errors too large for the level (engine.js, PLAY).
+Anchor: Maia 1100 alone, sampled as trained, counts as Lichess 1100. Neighbouring settings played 40 games each (tools/maia/match.js):
+555, 745, 975, 1195, 1415, 1605, 1985, 2290, 2630. Expect 60 to 100 points of uncertainty, more at the top, where the scale rests on a chain of matches.
+Level names use Chess.com-like numbers through lichess() in engine.js, an approximation.
+Obvious errors (tools/maia/obv.js: a piece lost or a free gain ignored within two moves, or mate in two allowed) at 1100: 8.5% of moves with the old
+opponent, 2.6% now. Errors of 1.5 pawns or more: 28% before, 13% now.
+The old levels followed Stockfish's UCI_Elo, which is weak on this scale: old 1100 is about 775 now (HUMAN in app.js converts past results).
 
 ## Labels
 
-Scores are Stockfish's own, no longer stretched to the Lichess scale. Blunder: a piece lost within three moves, or mate allowed.
-A move that gives away more material than the best move does is never "good", even in a decided game.
+One curve for everyone (.00368 per centipawn, Lichess's) and Chess.com's published cutoffs plus .01. Inaccuracies, misses and mistakes with a loss up to .16
+get a second look at depth 17. On 2,081 moves from 36 Lichess games: moves Lichess considers sound but labelled bad fell from 8.4% to 0.8%; moves Lichess calls
+blunders labelled mistake, miss or blunder rose from 88.6% to 91.9%. Lichess's own curve defines "sound" here, so this is agreement, not proof.
+WintrChess (GPL-3) was compared for its thresholds; no code was taken from it.

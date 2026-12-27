@@ -19,7 +19,7 @@ class Tree{
  static from(o){const t=new Tree(o.fen||START);for(const s of o.m||[])if(!t.add(s))break;return t}
  pack(){return{fen:this.root.fen,m:this.main().map(n=>n.san)}}}
 const packPlay=P=>P&&P.tree?{...P,tree:P.tree.pack(),tip:undefined,think:undefined,hint:undefined}:null;
-const unpackPlay=o=>{const t=Tree.from(o.tree),P={...o,tree:t,tip:t.cur};if(P.clock)P.clock.at=null;return P};
+const unpackPlay=o=>{const t=Tree.from(o.tree),P={...o,tree:t,tip:t.cur};if(P.clock)P.clock.at=null;if(P.mode==="cpu"&&!P.over&&!(P.cal>2)){P.elo=human(P.cal?P.elo:between(WORTH,P.elo));P.cal=3}return P};
 const shared=()=>JSON.parse(JSON.stringify({v:1,setT:S.setT,set:S.set,prog:S.prog,games:S.games,hist:S.hist,play:live(S.play)?null:packPlay(S.play)}));
 /* an online game under way belongs to this device only */
 const live=P=>!!P&&P.mode==="online"&&!P.over,vs=P=>P.mode!=="friend";
@@ -29,7 +29,7 @@ function store(){try{localStorage.setItem(slot(),JSON.stringify(snapshot()))}cat
 /* save() keeps things on this device at once and in the repository a few seconds later. save("set") marks a settings change. */
 function save(k){if(k==="set")S.setT=Date.now();clearTimeout(saveT);saveT=setTimeout(()=>{store();later()},300)}
 function restore(o){if(!o)return;Object.assign(S.set,o.set);S.setT=o.setT||0;S.prog=o.prog||{};S.games=o.games||[];S.hist=o.hist||[];S.tab=o.tab||"play";S.draft=o.draft||"";if(o.play&&o.play.tree)S.play=unpackPlay(o.play);
- if(o.an){const t=Tree.from(o.an.tree),m=t.main();t.cur=o.an.at?m[o.an.at-1]||t.root:t.root;const g=S.games.find(x=>x.id===o.an.gid);if(g)applyRv(t,g.rs===5&&g.rv,g.tv!==2);S.an={...o.an,sum:o.an.tv===2?o.an.sum:null,tree:t}}}
+ if(o.an){const t=Tree.from(o.an.tree),m=t.main();t.cur=o.an.at?m[o.an.at-1]||t.root:t.root;const g=S.games.find(x=>x.id===o.an.gid);if(g)applyRv(t,g.rs===6&&g.rv,g.tv!==2);S.an={...o.an,sum:o.an.tv===2?o.an.sum:null,tree:t}}}
 
 /* ---------- sync with the repository ---------- */
 let syncT=0,busy=false,again=false,sync={st:"local",at:0};
@@ -56,7 +56,9 @@ function paintStatus(){const e=$("eng"),t=E.state==="loading"?`Loading engine ${
 let ladderC=null;
 /* Elo replayed from the history, so every device computes the same number. Early games move it faster. */
 /* Before 27 December 2026 the opponents were much stronger than their label. Measured against Stockfish 1320, this is what they were worth. */
-const WORTH=[[250,1090],[500,1200],[800,1380],[1100,1480],[1350,1700],[2000,2050],[3000,3000]],worth=e=>e.v?e.opp:Math.round(between(WORTH,e.opp));
+const WORTH=[[250,1090],[500,1200],[800,1380],[1100,1480],[1350,1700],[2000,2050],[3000,3000]],
+ /* until 27 December 2026 the levels followed Stockfish's own scale, which is far more generous than people's ratings below 2000 */
+ HUMAN=[[250,250],[600,430],[850,510],[1100,775],[1320,880],[1650,1230],[2050,1600],[3000,3000]],human=e=>Math.round(between(HUMAN,e)),worth=e=>e.v>2?e.opp:human(e.v?e.opp:between(WORTH,e.opp));
 function ladder(){const k=S.hist.map(e=>e.id).join();if(ladderC&&ladderC.k===k)return ladderC;let r=800,n=0;const pts=[];
  for(const e of[...S.hist].sort((a,b)=>a.t-b.t)){const o=r;if(e.set!=null){r=e.set;n=0}else{r=Math.max(100,Math.round(r+(n<6?64:n<20?40:24)*(e.s-1/(1+10**((worth(e)-r)/400)))));n++}pts.push({t:e.t,r,d:r-o,e})}
  return ladderC={k,r,pts}}
@@ -99,7 +101,11 @@ async function judge(n,owner,rating){
   if(!l&&B.src==="cloud"){B=await E.search(p.fen,{depth:DEPTH,mpv:3,owner});if(!B)return null;l=B.lines.find(x=>x.pv[0]===u)} /* never compare two online scores: their depths differ */
   if(!A&&!l){const x=await E.search(p.fen,{depth:DEPTH,mpv:1,moves:[u],owner});if(!x||!x.lines.length)return null;l=x.lines[0]}
   if(!A)A={lines:[{cp:l.cp,mate:l.mate,pv:l.pv.slice(1)}],depth:l.depth}}
- const q=p.r,book=S_isStd(n)&&n.ply<=30&&bookPath(n),x=rate(p.fen,n,B,A,{book,rating:rating||myRating(),prevLoss:q?q.loss:0,prevE:q?1-q.eB:.5,prevTo:p.to});
+ const q=p.r,book=S_isStd(n)&&n.ply<=30&&bookPath(n),o={book,rating:rating||myRating(),prevLoss:q?q.loss:0,prevE:q?1-q.eB:.5,prevTo:p.to};let x=rate(p.fen,n,B,A,o);
+ /* a second, deeper look before calling a move bad on a narrow margin */
+ if(!n.r&&B.src!=="cloud"&&x.loss<=.16&&["inaccuracy","miss","mistake"].includes(x.cls)){const b=await E.search(p.fen,{depth:17,mpv:2,owner});if(!b||!b.lines.length)return null;let k=b.lines.find(y=>y.pv[0]===u);
+  if(!k){const y=await E.search(p.fen,{depth:17,mpv:1,moves:[u],owner});if(!y||!y.lines.length)return null;k=y.lines[0]}
+  B=b;if(!g.isGameOver())A={lines:[{cp:k.cp,mate:k.mate,pv:k.pv.slice(1)}],depth:k.depth};x=rate(p.fen,n,B,A,o)}
  if(n.r){n.r.txt=explain(p.fen,n,B,A,{...x,cls:n.r.cls});n.r.old=false;return n.r} /* saved rating, comment from an older version */
  x.txt=explain(p.fen,n,B,A,x);x.sc=A.lines[0];x.best=B.lines[0].pv[0];return n.r=x}
 const S_isStd=n=>{while(n.par)n=n.par;return n.fen===START},bookPath=n=>{while(n.par){if(!inBook(n))return false;n=n.par}return true};
@@ -136,7 +142,7 @@ const TC={"0":"No clock","5":"5 min","10":"10 min","15":"15 | 10"};
 function newGame(cfg={}){stopFind();
  const s=S.set,mode=cfg.mode||s.mode,side=mode==="friend"?"w":(cfg.side||s.side)==="r"?(Math.random()<.5?"w":"b"):cfg.side||s.side,tree=new Tree();
  if(cfg.moves)for(const m of cfg.moves)tree.add(m);
- E.drop("cpu");E.drop("live");const m=+s.tc;S.play={id:"g"+Date.now().toString(36),t:Date.now(),mode,side,elo:oppElo(),cal:2,rated:mode==="cpu"&&s.rated&&!cfg.moves,rt:myRating(),tree,tip:tree.cur,flip:side==="b",over:null,clock:mode==="friend"&&m?{w:m*6e4,b:m*6e4,inc:m===15?1e4:0,at:null}:null};
+ E.drop("cpu");E.drop("live");const m=+s.tc;S.play={id:"g"+Date.now().toString(36),t:Date.now(),mode,side,elo:oppElo(),cal:3,rated:mode==="cpu"&&s.rated&&!cfg.moves,rt:myRating(),tree,tip:tree.cur,flip:side==="b",over:null,clock:mode==="friend"&&m?{w:m*6e4,b:m*6e4,inc:m===15?1e4:0,at:null}:null};
  S.tab="play";E.load();save();render();$("main").scrollTop=0;liveEval(S.play.tip);cpuTurn()}
 /* leaving a rated game that has really started counts as a loss */
 const inRated=()=>{const P=S.play;return live(P)||P&&P.rated&&!P.over&&P.tree.main().length>3};
@@ -149,12 +155,14 @@ function playMove(mv){const P=S.play,t=P.tree;t.cur=P.tip;const n=t.add(mv);if(!
  render();liveEval(n);if(over)endGame(over);else{save();cpuTurn()}}
 async function liveEval(n){const P=S.play;if(!P||!n||!showsAny())return;const show=()=>S.play===P&&S.tab==="play"&&render();
  if(n.par){if(n.par.par&&!n.par.r)await judge(n.par,"live",P.rt);if(S.play!==P)return;await judge(n,"live",P.rt);show()}if(S.play===P&&await evalNode(n,"live"))show()}
+/* the positions that led here, for the opponent */
+const line=(t,n)=>[t.root,...t.path(n)].map(x=>x.fen);
 async function cpuTurn(){const P=S.play;if(!P||P.over||P.mode!=="cpu"||turnOf(P.tip)===P.side||P.think)return;P.think=true;render();const tip=P.tip,t0=Date.now();await bookP;
- const b=BOOK&&BOOK.get(pos(tip.fen)),bm=b&&tip.ply<10&&S_isStd(tip)?b.m:null;const san=await cpuMove(E,tip.fen,P.elo,bm,Math.random,P.mem=P.mem||{});await new Promise(r=>setTimeout(r,Math.max(0,450-(Date.now()-t0))));
+ const b=BOOK&&BOOK.get(pos(tip.fen)),bm=b&&tip.ply<10&&S_isStd(tip)?b.m:null;const san=await cpuMove(E,line(P.tree,tip),P.elo,bm);await new Promise(r=>setTimeout(r,Math.max(0,450-(Date.now()-t0))));
  P.think=false;if(S.play!==P||P.tip!==tip||P.over){if(S.play===P&&!P.over)cpuTurn();return}if(san)playMove(san);else if(S.tab==="play")render()}
 function endGame(o){const P=S.play;if(P.over)return;P.over=o;if(P.mode==="online"&&$("dlg").open&&T.sh!=="set")closeSheet();P.t=Date.now();P.think=false;if(P.clock)P.clock.at=null;snd("end");const N=P.tree.main();
  if(o.r!=="*"&&N.length>1){const cm=vs(P),cpu=P.mode==="online"?"Opponent":`Computer (${P.elo})`,g={id:P.id,date:Date.now(),w:!cm?"White":P.side==="w"?"You":cpu,b:!cm?"Black":P.side==="b"?"You":cpu,me:cm?P.side:null,r:o.r,why:o.why,fen:P.tree.root.fen,m:N.map(n=>n.san),rt:P.rt,...(P.mode==="cpu"?{opp:P.elo,rated:!!P.rated}:{})};
-  S.games.unshift(g);S.games.splice(80);if(P.rated){S.hist.push({id:P.id,t:g.date,opp:P.elo,s:score1(g),...(P.cal?{v:2}:{})});P.delta=ladder().pts.find(p=>p.e.id===P.id).d;MY_RATING=myRating()}}else P.rated=false;
+  S.games.unshift(g);S.games.splice(80);if(P.rated){S.hist.push({id:P.id,t:g.date,opp:P.elo,s:score1(g),v:P.cal||0});P.delta=ladder().pts.find(p=>p.e.id===P.id).d;MY_RATING=myRating()}}else P.rated=false;
  save();render()}
 function takeBack(){const P=S.play;if(P.over||P.rated||P.mode==="online"||!P.tip.par)return;E.drop("cpu");let n=P.tip.par;if(P.mode==="cpu"&&turnOf(n)!==P.side&&n.par)n=n.par;if(P.mode==="cpu"&&turnOf(n)!==P.side)return;n.kids=[];P.tip=P.tree.cur=n;P.t=Date.now();P.hint=0;save();render();liveEval(n)}
 async function hint(){const P=S.play;if(P.over||P.rated||P.mode==="online")return;P.tree.cur=P.tip;P.hint=Math.min(2,(P.hint||0)+1);await evalNode(P.tip,"live");render()}
@@ -432,7 +440,7 @@ function renderExp(R){const n=R.tree.cur,x=played(n.fen),op=openingOf(R.tree.pat
 /* practice: the opponent answers with moves people really play, in proportion */
 async function spar(c){if(!EXP)await loadExp();if(!EXP)return;const R=T.run={kind:"spar",c,tree:new Tree(),pre:common(c),ok:0,tot:0,bad:0,msg:""};S.tab="open";$("main").scrollTop=0;render();sparStep(R)}
 function sparStep(R){const n=R.tree.cur,g=new Chess(n.fen),mine=g.turn()===R.c.side,end=()=>{R.done=true;snd("ok");render()};if(g.isGameOver()||(n.ply>=(R.c.side==="w"?20:21)&&mine))return end();const auto=R.pre[n.ply];if(mine&&!auto){R.bad=0;return render()}
- let m=auto?{s:auto}:null;if(!m){const x=played(n.fen),a=x&&x.mv.filter(y=>y.p>=.03);if(!a||!a.length){R.opp=null;cpuMove(E,n.fen,myRating(),null).then(s=>{if(T.run!==R||R.tree.cur!==n)return;if(!s)return end();const k=R.tree.add(s);if(S.tab==="open"){sndFor(k);render()}sparStep(R)});return}let r=Math.random()*a.reduce((t,y)=>t+y.p,0);m=a.find(y=>(r-=y.p)<=0)||a[0]}
+ let m=auto?{s:auto}:null;if(!m){const x=played(n.fen),a=x&&x.mv.filter(y=>y.p>=.03);if(!a||!a.length){R.opp=null;cpuMove(E,line(R.tree,n),myRating(),null).then(s=>{if(T.run!==R||R.tree.cur!==n)return;if(!s)return end();const k=R.tree.add(s);if(S.tab==="open"){sndFor(k);render()}sparStep(R)});return}let r=Math.random()*a.reduce((t,y)=>t+y.p,0);m=a.find(y=>(r-=y.p)<=0)||a[0]}
  setTimeout(()=>{if(T.run!==R||R.tree.cur!==n)return;const k=R.tree.add(m.s);R.opp=auto?null:m;if(S.tab==="open"){sndFor(k);render()}sparStep(R)},auto?320:700)}
 const sparBook=R=>(courseIdx().get(pos(R.tree.cur.fen))||[]).filter(y=>y.c===R.c);
 async function sparMove(a,b,p){const R=T.run,n0=R.tree.cur;if(R.done||R.wait||turnOf(n0)!==R.c.side)return render();const bk=sparBook(R),n=R.tree.add({from:a,to:b,promotion:p});if(!n)return render();sndFor(n);if(!R.bad)R.tot++;const hit=bk.find(y=>y.s===n.san);
@@ -460,7 +468,7 @@ function renderGames(){const G=S.games;act([]);const dl=Object.fromEntries(ladde
  const fix=G.filter(g=>g.me&&(g.fen||START)===START).slice(0,20).map(g=>({g,d:departure(gameNodes(g),g.me)})).filter(x=>x.d&&x.d.san&&x.d.by===x.g.me&&x.d.alts.length).slice(0,3);
  $("panel").innerHTML=ratingHtml()+syncBox()+(fix.length?`<h2>Openings to fix</h2><div class="rows">${fix.map(({g,d})=>`<button class="rw" data-a="${d.rec?"line":"gopen"}" data-v="${d.rec?d.rec.l.key:g.id}" ${d.rec?"":`data-p="${d.ply}"`}><span>${esc(d.name||"Opening")}<small>Move ${d.no}: ${esc(d.san)}, theory is ${esc(d.rec?d.rec.s:d.alts[0])}</small></span>${I("next")}</button>`).join("")}</div>`:"")
  +`<div class="hd"><h2>Games</h2><button class="ico" data-a="amenu" aria-label="Load a game">${I("plus")}</button></div>`+(G.length?`<div class="rows">${G.map(g=>{const op=openingOf(gameNodes(g)),v=g.me?score1(g):null,opp=g.me?(g.me==="w"?g.b:g.w):g.w+" vs "+g.b;return`<button class="rw" data-a="gopen" data-v="${g.id}"><i class="res ${v===1?"win":v===0?"los":""}" aria-label="${v===1?"Won":v===0?"Lost":"Draw"}"></i><span>${esc(opp)}<small>${op?esc(op.n.split(":")[0])+" · ":""}${new Date(g.date).toLocaleDateString(undefined,{day:"numeric",month:"short"})}</small></span><em>${dl[g.id]!=null?(dl[g.id]>=0?"+":"")+dl[g.id]:""}</em></button>`}).join("")}</div>`:'<p class="dim">Your finished games will appear here.</p>');ratingGraph()}
-function openGame(id,ply){const g=S.games.find(g=>g.id===id);if(!g)return;const t=Tree.from(g);applyRv(t,g.rs===5&&g.rv,g.tv!==2);t.cur=ply!=null?(t.main()[ply-1]||t.root):t.root;openAn(t,{names:{w:g.w,b:g.b},me:g.me,gid:g.id,rt:g.rt,flip:g.me==="b",sum:g.sum&&g.sv===2?{txt:g.sum,ai:true}:null,view:ply!=null?"pos":"game"})}
+function openGame(id,ply){const g=S.games.find(g=>g.id===id);if(!g)return;const t=Tree.from(g);applyRv(t,g.rs===6&&g.rv,g.tv!==2);t.cur=ply!=null?(t.main()[ply-1]||t.root):t.root;openAn(t,{names:{w:g.w,b:g.b},me:g.me,gid:g.id,rt:g.rt,flip:g.me==="b",sum:g.sum&&g.sv===2?{txt:g.sum,ai:true}:null,view:ply!=null?"pos":"game"})}
 
 /* ---------- controls ---------- */
 function onMove(a,b,p){if(S.tab==="play")return playMove({from:a,to:b,promotion:p});if(S.tab==="open")return trainMove(a,b,p);const A=S.an;if(A.view==="key")return tryMove(a,b,p);const was=A.tree.cur,k=was.kids.length,n=A.tree.add({from:a,to:b,promotion:p});if(n&&isGame(A)&&(was.alt||was.kids.length>k))n.alt=true; /* a try, not part of the game */
@@ -481,7 +489,7 @@ const ACT={
  review(){const g=S.play.id;if(S.games.some(x=>x.id===g)){openGame(g);review()}else ACT.anplay()},review2:review,stoprev(){S.an.rev=null;E.drop("rev");render();think()},
  kline:keyLine,tryback:tryBack,tryprev(){const t=T.tr;if(t.cur!==t.root){t.cur=t.cur.par;tryShow()}},trynext(){const t=T.tr;if(t.cur.kids[0]){t.cur=t.cur.kids[0];sndFor(t.cur);tryShow()}},trycand:v=>tryMove(v.slice(0,2),v.slice(2,4),v[4]),offline(){const A=S.an;let n=A.tree.cur;while(n.alt)n=n.par;go(n)},kprev(){keyStep(-1)},knext(){keyStep(1)},view:v=>{S.an.view=v;T.kp=T.tr=null;save();render();if(v!=="game")think();if(v==="game"){const N=S.an.tree.main();if(N.length&&N.every(n=>n.r))talkGame(S.an)}},hl:v=>{T.pl=true;const h=HL[v];S.an.hl=S.an.hl===h?null:h;const y=$("panel");render();$("main").scrollTo({top:0,behavior:"smooth"})},
  cand:v=>{if(!v)return;onMove(v.slice(0,2),v.slice(2,4),v[4])},copypgn:(v,b)=>copy(pgn(S.an),b),copyfen:(v,b)=>copy(S.an.tree.cur.fen,b),
- keep:v=>{const A=S.an,N=A.tree.main(),nm=A.names||{w:"White",b:"Black"},id="g"+Date.now().toString(36),s=stats(N);A.me=v;A.gid=id;const last=new Chess(N[N.length-1].fen);const r=(A.res&&A.res!=="*"?A.res:last.isCheckmate()?(last.turn()==="w"?"0-1":"1-0"):"*").replace("1/2-1/2","½-½");S.games.unshift({id,date:Date.now(),w:nm.w,b:nm.b,me:v,r,...(A.sum&&A.sum.ai?{sum:A.sum.txt}:{}),why:"",fen:A.tree.root.fen,m:N.map(n=>n.san),acc:{w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)},rv:packRv([A.tree.root,...N]),rs:5,tv:2,...(A.sum&&A.sum.ai?{sv:2}:{})});save();render()},
+ keep:v=>{const A=S.an,N=A.tree.main(),nm=A.names||{w:"White",b:"Black"},id="g"+Date.now().toString(36),s=stats(N);A.me=v;A.gid=id;const last=new Chess(N[N.length-1].fen);const r=(A.res&&A.res!=="*"?A.res:last.isCheckmate()?(last.turn()==="w"?"0-1":"1-0"):"*").replace("1/2-1/2","½-½");S.games.unshift({id,date:Date.now(),w:nm.w,b:nm.b,me:v,r,...(A.sum&&A.sum.ai?{sum:A.sum.txt}:{}),why:"",fen:A.tree.root.fen,m:N.map(n=>n.san),acc:{w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)},rv:packRv([A.tree.root,...N]),rs:6,tv:2,...(A.sum&&A.sum.ai?{sv:2}:{})});save();render()},
  amenu(){const has=S.tab==="an"&&S.an;sheet(has?"Load or copy":"Load",`<textarea id="ptxt" spellcheck="false" placeholder="Paste a PGN or a FEN" aria-label="PGN or FEN">${esc(S.draft)}</textarea><p id="perr" role="alert" class="warn"></p><button class="btn pri" data-a="loadtxt">Load</button><div class="rows"><button class="rw" data-a="edit"><span>Set up a position</span></button><button class="rw" data-a="fresh"><span>Starting position</span></button>${has?`<button class="rw" data-a="copygame"><span>Copy game<small>Moves, ratings and comments, to paste in a chat</small></span></button><button class="rw" data-a="copypgn"><span>Copy PGN</span></button><button class="rw" data-a="copyfen"><span>Copy FEN</span></button>`:""}</div>`)},
  loadtxt(){const e=loadText($("ptxt").value);if(e)$("perr").textContent=e;else{S.draft="";save()}},edit(){closeSheet();if(!S.an)S.an={tree:new Tree(),flip:false,view:"pos"};S.tab="an";E.drop("an");startEdit()},fresh(){closeSheet();openAn(new Tree())},
  tool:v=>{S.an.edit.tool=v;render()},clearb(){S.an.edit.p={};render()},eturn:v=>{S.an.edit.turn=v;render()},cr:v=>{const e=S.an.edit;e.cr=e.cr.includes(v)?e.cr.replace(v,""):e.cr.replace("-","")+v;render()},
@@ -502,8 +510,8 @@ function settings(){T.sh="";const s=S.set,C={green:["#eef0e2","#7b9e64"],walnut:
  <label class="rw"><span>Pieces</span><select id="pcset">${[["modern","Modern"],["rounded","Rounded"],["classic","Classic"]].map(([k,t])=>`<option value="${k}" ${k===s.pieces?"selected":""}>${t}</option>`).join("")}</select></label><label class="rw"><span>Sounds</span><input type="checkbox" class="sw" id="snd" ${s.sound?"checked":""}></label></div>
  <h3>During a game</h3>${switches()}
  <div class="rows"><button class="rw" data-a="coachset"><span>AI coach</span><em>${coachAI.cfg?esc(coachAI.cfg.n):"Not connected"}</em>${I("next")}</button></div>
- <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored in the same search, then turned into expected points for your rating. Points lost: excellent up to 0.02, good up to 0.05, inaccuracy up to 0.10, mistake above. A blunder is a move that loses a piece within three moves or allows checkmate. A miss is a good chance let go without becoming worse. Scores are Stockfish's own, unchanged. Chess.com's exact method is not public, so labels can differ.</p></details><p class="dim">Version of 27 December 2026, 21:00</p>
- <details><summary>Credits</summary><p class="dim"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js 18</a> (GPLv3), <a href="https://lichess.org/api" target="_blank" rel="noopener">Lichess cloud evaluations</a>, <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener">Lichess openings</a> (CC0), move percentages from 2.5 million games of the <a href="https://database.lichess.org" target="_blank" rel="noopener">Lichess database</a>, November 2026 (CC0), <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD). Pieces: Staunty and Tatiana by sadsnake1 (CC BY-NC-SA 4.0), Classic by Colin M.L. Burnett (GPLv2+). Not affiliated with Chess.com or Lichess.</p></details>`)}
+ <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored in the same search, then turned into expected points, from 0 (lost) to 1 (won). Points lost, using Chess.com's published limits plus 0.01 for engine noise: excellent up to 0.03, good up to 0.06, inaccuracy up to 0.11, mistake above. Before a move is criticised on a narrow margin, Stockfish looks again, deeper. A blunder loses more than 0.20 and also material, a checkmate or the game. A miss is a good chance let go without becoming worse. Chess.com's exact method is not public, so labels can differ.</p></details><p class="dim">Version of 27 December 2026, 23:30</p>
+ <details><summary>Credits</summary><p class="dim"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js 18</a> (GPLv3), <a href="https://lichess.org/api" target="_blank" rel="noopener">Lichess cloud evaluations</a>, <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener">Lichess openings</a> (CC0), move percentages from 2.5 million games of the <a href="https://database.lichess.org" target="_blank" rel="noopener">Lichess database</a>, November 2026 (CC0), computer opponent built on <a href="https://github.com/CSSLab/maia-chess" target="_blank" rel="noopener">Maia</a> by the University of Toronto's CSSLab (GPLv3), <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD). Pieces: Staunty and Tatiana by sadsnake1 (CC BY-NC-SA 4.0), Classic by Colin M.L. Burnett (GPLv2+). Not affiliated with Chess.com or Lichess.</p></details>`)}
 function applySet(){document.documentElement.dataset.board=S.set.theme;document.documentElement.dataset.pieces=S.set.pieces;if(S.set.look==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=S.set.look;MY_RATING=myRating()}
 function nameSheet(){T.sh="";const u=remote.user;if(!remote.on)return sheet("Account",'<p>Accounts are not switched on yet. Your progress is kept on this device.</p>');
  sheet(u?esc(u.name):"Your name",`${u?`<p class="dim">${syncText()}${T.dev?`, ${T.dev} device${T.dev>1?"s":""} linked`:""}.</p>`:""}<form id="nmf" class="fm"><input type="text" id="nm" maxlength="30" autocomplete="nickname" autocapitalize="words" placeholder="${u?"Switch to another name":"Name"}" aria-label="Name"><p id="nmerr" role="alert" class="warn"></p><button class="btn pri">Continue</button></form>

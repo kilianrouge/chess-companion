@@ -10,7 +10,7 @@ var MY_RATING=800;
 /* Expected points for White or Black, 0 to 1. The same advantage is worth less to players who convert it less often. Measured on 31,000
    games with computer scores (tools/curve.py): three pawns up wins about 60% at 1000 on Lichess and 70% at 2200. That includes losses on
    time and games turned around, so the curve used here stays between those results and the open Lichess curve. */
-const steep=R=>R==null?.00368:.0026+.00108*Math.max(0,Math.min(1,(R-900)/1100));
+const steep=()=>.00368; /* one curve for everyone: see tools/fit.md */
 function ep(l,white,R){
  let v;if(l.mate!=null)v=l.mate>0?1:l.mate<0?0:.5;else v=1/(1+Math.exp(-steep(R)*l.cp));
  return white?v:1-v}
@@ -85,8 +85,10 @@ function safeExit(g,from,op){return g.moves({square:from,verbose:true}).some(m=>
 function rate(fenBefore,node,evB,evA,opt={}){
  const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",legal=g.moves().length,u=node.from+node.to+(node.promo||"");
  const L=evB.lines,top=L[0],R=opt.rating||MY_RATING,novice=R<1200;
- const eB=ep(top,white,R),src=evA.lines[0],same=u===top.pv[0];
- const eA=ep(src,white,R);let loss=same?0:Math.max(0,eB-eA);const out={loss,eB,eA,acc:accuracy(ep(top,white),same?ep(top,white):Math.min(ep(top,white),ep(src,white)))};
+ /* a forced mate counts as a very large score, so a slower win is not an error */
+ const s=white?1:-1,E=l=>l.mate==null?ep(l,white):ep({cp:l.mate>0?1500:-1500},white);
+ const eB=E(top),src=evA.lines[0],same=u===top.pv[0];
+ const eA=src.end?ep(src,white):E(src);let loss=same?0:Math.max(0,eB-eA);const out={loss,eB,eA,acc:accuracy(ep(top,white),same?ep(top,white):Math.min(ep(top,white),ep(src,white)))};
  if(opt.book&&loss<=.10&&!new ChessLib.Chess(node.fen).isCheckmate()){out.cls="book";return out}
  if(legal===1){out.cls="forced";return out}
  const after=new ChessLib.Chess(node.fen),op=white?"b":"w",me=white?"w":"b";
@@ -94,27 +96,19 @@ function rate(fenBefore,node,evB,evA,opt={}){
  /* offer: a piece newly left en prise. A piece already under attack counts only if it had a safe square to go to. */
  let sac=0,offer=0;if(!mated){const loose=new Set(hanging(g,me).map(x=>x.square));for(const p of hanging(after,me))if(p.type!=="p"){const v=p.loss-(node.cap?VAL[node.cap]:0),mine=p.square===node.to;sac=Math.max(sac,v);
    if(!loose.has(mine?node.from:p.square)||(mine&&safeExit(g,node.from,op)))offer=Math.max(offer,v)}}
- const second=L[1],e2=second?ep(second,white,R):0;
+ const second=L[1],e2=second?E(second):0;
  if((same||loss<.02)&&offer>=(novice?1.9:2.5)&&eA>=.5&&(e2<.9||!second)&&!recapture&&node.piece!=="k"){out.cls="brilliant";return out}
- if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
+ if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=.16&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
  if(same||loss<=.001){out.cls="best";return out}
- /* what the move costs in material, once the exchanges are over, when the engine's score agrees */
- const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,soon=settle(node.fen,src.pv||[],7).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
- /* material given away compared with the best move: it has to hold over both a short and a long look, and show in the score */
- const more=k=>settle(fenBefore,top.pv,k).bal*s-settle(node.fen,src.pv||[],k).bal*s,ex=top.mate==null&&src.mate==null&&sure(soon,src.cp*s)?Math.min(more(7),more(14)):0,extra=ex>=1&&(top.cp-src.cp)*s>=(ex>=2.5?25:60)?ex:0;
- const quick=top.mate!=null&&top.mate*s>0&&Math.abs(top.mate)<=3&&!(src.mate!=null&&src.mate*s>0);
- /* Quiet moves are judged on expected points and are never worse than a mistake. A blunder is a lost piece or an allowed mate. */
- if(mate&&eB>=.2)out.cls="blunder";
- else if(gone>=2.5&&loss>=.04)out.cls=loss>=.10&&pr.dn-soon>=2.5?"blunder":"mistake"; /* a blunder shows within three moves */
- else if(quick)out.cls="miss";
- /* Giving away more than the best move does is never a good move, even in a game that is already decided */
- else if(extra>=2.5)out.cls="mistake";
- else if(extra>=1&&loss<=.10)out.cls="inaccuracy";
- else if(loss<=.02)out.cls="excellent";
- else if(loss<=.05)out.cls="good";
- else if(loss<=.10)out.cls="inaccuracy";
- else if(gone<1&&eB>=.6&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
- else out.cls="mistake";
+ /* Chess.com's published cutoffs (.02 .05 .10 .20) with .01 added for the noise of a phone-sized search */
+ out.cls=loss<=.03?"excellent":loss<=.06?"good":loss<=.11?"inaccuracy":"mistake";
+ /* Material never makes a move bad by itself. It only confirms a blunder, or lowers the praise for a piece given away. */
+ const pr=node.par?prior(node.par):flat(fenBefore),sc=src.mate==null?src.cp*s:0,soon=settle(node.fen,src.pv||[],7).bal*s,fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,sc)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
+ const more=k=>settle(fenBefore,top.pv,k).bal*s-settle(node.fen,src.pv||[],k).bal*s,extra=top.mate==null&&src.mate==null&&sure(soon,sc)?Math.min(more(7),more(14)):0;
+ if(loss>.20&&(mate||gone>=2||extra>=2||eA<.3))out.cls="blunder";
+ else if(loss>.11&&gone<1&&eB>=.65&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
+ else if(loss<=.06&&gone>=2.5&&extra>=2.5&&(top.cp-src.cp)*s>=150)out.cls="inaccuracy"; /* a piece left to be taken in a game already decided */
+ else if(loss<=.03&&top.mate!=null&&top.mate*s>0&&Math.abs(top.mate)<=2&&!(src.mate!=null&&src.mate*s>0))out.cls="good"; /* still winning, but there was a quick mate */
  return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}

@@ -1,7 +1,3 @@
-/* Scores are shown and rated exactly as Stockfish gives them. Only the weak opponents below use this conversion: their mix of errors was
-   measured on Lichess, whose scale is wider (3.2 here is about 5.9 there). Knots fitted on 1,816 positions (tools/fit.md). */
-var SCALE=[[0,0],[45,30],[80,78],[125,155],[175,275],[250,450],[350,620],[450,745],[575,900],[800,1240]];
-function rescale(cp){const a=Math.abs(cp);let i=1;while(i<SCALE.length-1&&a>SCALE[i][0])i++;const[p,q]=[SCALE[i-1],SCALE[i]],v=q[1]+(a-q[0])*(q[1]-p[1])/(q[0]-p[0]);return Math.round(cp<0?-v:v)}
 /* Stockfish wrapper: one worker, a job queue, scores always from White's side. */
 class Engine{
  constructor(){this.q=[];this.job=null;this.w=null;this.state="idle";this.cache=new Map();this.onstate=()=>{}}
@@ -71,41 +67,26 @@ class Cloud{
 function fixPv(g0,pv){const g=new ChessLib.Chess(g0.fen()),out=[],C={e1h1:"e1g1",e1a1:"e1c1",e8h8:"e8g8",e8a8:"e8c8"};
  for(let u of pv){const p=g.get(u.slice(0,2));if(p&&p.type==="k"&&C[u])u=C[u];try{g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch(e){break}out.push(u)}return out}
 
-/* Computer strength. Stockfish scores every legal move, then the computer picks one that costs about as much as a real player's would.
-   DECKS: what 16 successive moves cost players of each Lichess rating, in expected points, smallest to largest, measured on
-   510,000 moves of computer-checked games (tools/decks.py). A deck is dealt over 16 moves, so each game gets the same share of
-   good moves and errors for its level, instead of depending on luck. */
-var DECKS=[[400,[0,0,.001,.006,.012,.022,.033,.048,.065,.084,.113,.154,.222,.324,.412,.63]],[600,[0,0,0,.003,.007,.013,.021,.033,.048,.067,.09,.118,.162,.23,.339,.573]],[800,[0,0,0,.001,.005,.009,.015,.024,.035,.05,.07,.096,.135,.195,.3,.525]],
-[1000,[0,0,0,.001,.004,.007,.012,.018,.027,.039,.054,.076,.106,.154,.244,.459]],[1200,[0,0,0,0,.003,.006,.01,.015,.022,.032,.046,.064,.09,.132,.212,.424]],[1400,[0,0,0,0,.002,.005,.009,.013,.02,.028,.04,.057,.08,.117,.188,.388]],
-[1600,[0,0,0,0,.002,.004,.008,.012,.017,.025,.035,.049,.07,.103,.165,.358]],[1800,[0,0,0,0,.001,.004,.006,.01,.015,.022,.031,.043,.062,.091,.148,.329]],[2000,[0,0,0,0,.001,.003,.005,.009,.013,.018,.026,.037,.054,.081,.132,.301]],[2200,[0,0,0,0,0,.002,.004,.007,.011,.015,.022,.031,.046,.07,.117,.276]]];
-/* From 1320 up, the opponent is Stockfish's own UCI_Elo setting, untouched. Stockfish has no lower setting, so below that the level comes
-   from the decks, and CAL gives the deck that scores what each rating should in matches (tools/ladder.js). */
-var UCI_FROM=1320,CAL=[[250,-340],[300,-300],[412,-200],[759,-100],[1118,0],[1320,45]];
-/* An error must be something to overlook: a move may not look worse than this at first sight (two half-moves deep), in expected points.
-   Leaving a knight to be taken looks about .16 worse, so only the lowest levels still do it. */
-var BLIND=[[-200,.4],[-100,.28],[0,.15],[100,.09],[200,.07],[400,.05],[1000,.03]];
+/* Computer strength. Maia (maia.js) says which moves people consider here and how often they play them. A quick look by Stockfish then
+   removes the errors a player of this level would see. PLAY, by Lichess rating: network, depth of the look, how large an error may
+   be before it is ruled out (expected points), and how widely the choice is spread. Placed by matches: tools/fit.md. */
+var PLAY=[[400,1100,1,2,10],[555,1100,1,1.2,8],[745,1100,1,.5,5],[975,1100,2,.3,5],[1195,1100,3,.16,5],[1415,1100,3,.12,5],[1605,1100,4,.1,3],[1985,1500,5,.08,2],[2290,1900,6,.06,1.5],[2630,1900,8,.04,1]];
 var LEVELS=[["First steps",250],["Beginner",450],["Casual",650],["Improving",850],["Club newcomer",1100],["Club player",1350],["Strong club",1650],["Expert",2050],["Full strength",3000]].map(([n,elo])=>({n,elo}));
 const between=(T,x)=>{let i=1;while(i<T.length-1&&x>T[i][0])i++;const[p,q]=[T[i-1],T[i]];return p[1]+(x-p[0])*(q[1]-p[1])/(q[0]-p[0])};
 /* Lichess ratings run higher than Chess.com's, mostly at the bottom. Approximate. */
 const lichess=elo=>Math.max(400,Math.min(2200,elo<650?400+(elo-250)*1.5:1000+(elo-650)*.87));
-/* y: the Lichess rating whose deck is used. Below 400, the weakest deck measured, errors simply come more often */
-function deal(y,rnd=Math.random){
- const L=Math.max(400,Math.min(2200,y));let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),d=a[1].map((x,k)=>x+(b[1][k]-x)*f),w=y<400?Math.exp((y-400)/500):1,
-  c=d.map((_,k)=>{const u=Math.pow((k+.5)/16,w)*16-.5,j=Math.min(14,Math.floor(u));return d[j]+(d[j+1]-d[j])*(u-j)});
- /* two halves of equal weight, so that errors do not bunch up */
- const h=[[],[]];for(let k=15,s=rnd()<.5?1:0;k>0;k-=2,s^=1){h[s].push(c[k]);h[s^1].push(c[k-1])}
- return h.flatMap(x=>{for(let k=x.length-1;k;k--){const j=Math.floor(rnd()*(k+1));[x[k],x[j]]=[x[j],x[k]]}return x})}
-async function cpuMove(engine,fen,elo,bookMoves,rnd=Math.random,mem={}){
- const g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;
+const MAIA={};
+function maia(n){return MAIA[n]=MAIA[n]||fetch(`engine/maia-${n}.bin`).then(r=>{if(!r.ok)throw Error("maia "+r.status);return r.arrayBuffer()}).then(b=>new Maia(b)).catch(()=>{delete MAIA[n];return null})}
+/* the settings for a Chess.com-like rating */
+function style(elo){const L=elo<650?lichess(elo):1000+(elo-650)*.87;let i=1;while(i<PLAY.length-1&&L>PLAY[i][0])i++;const[p,q]=[PLAY[i-1],PLAY[i]],f=Math.max(0,Math.min(1,(L-p[0])/(q[0]-p[0]))),mix=k=>p[k]+(q[k]-p[k])*f;return{net:f<.5?p[1]:q[1],d:Math.round(mix(2)),tau:mix(3),T:mix(4)}}
+/* fens: the game so far, ending with the position to play */
+async function cpuMove(engine,fens,elo,bookMoves,rnd=Math.random){
+ const fen=fens[fens.length-1],g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;
+ if(elo>=2900){const r=await engine.search(fen,{owner:"cpu",depth:17});return r&&r.best&&uciToSan(g,r.best)}
  if(bookMoves&&bookMoves.length&&(elo>600||rnd()<.6)){let s=0;const w=bookMoves.map(([m,c])=>(s+=Math.sqrt(c)));const x=rnd()*s,m=bookMoves[w.findIndex(v=>v>=x)];if(m)return m[0]}
- const y=mem.y??between(CAL,elo);if(elo>=UCI_FROM&&mem.y==null){const full=elo>=2900,r=await engine.search(fen,{owner:"cpu",elo:full?0:elo,...(full?{depth:17}:{nodes:120000})});return r&&r.best&&uciToSan(g,r.best)}
- const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:7,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
- const wide=l=>l.cp==null?l:{...l,cp:rescale(l.cp)},me=g.turn()==="w",first=new Map(look.lines.map(l=>[l.pv[0],ep(wide(l),me)])),fb=Math.max(...first.values()),c=r.lines.map(l=>({u:l.pv[0],e:ep(wide(l),me)})),top=Math.max(...c.map(x=>x.e));
- for(const x of c){x.loss=Math.max(0,top-x.e);x.plain=Math.max(0,fb-(first.get(x.u)??0))} /* plain: how much worse it looks at first sight */
- if(!mem.deck||!mem.deck.length||mem.elo!==elo){mem.deck=deal(y,rnd);mem.elo=elo}
- /* the same slip costs fewer expected points when the game is nearly decided, so the cards shrink with it */
- const flatter=Math.max(.02,Math.min(1,4.4*top*(1-top)));
- const lim=between(BLIND,Math.max(-200,Math.min(1000,y))),sane=c.filter(x=>x.plain<=lim*flatter),C=sane.length?sane:c,D=mem.deck,fits=w=>w<.03||C.some(x=>Math.abs(x.loss-w*flatter)<=.4*w*flatter);let k=D.findIndex(fits);if(k<0)k=0;const want=D.splice(k,1)[0]*flatter;
- const w=C.map(x=>Math.exp(-Math.abs(x.loss-want)/(.006*flatter+.16*want)-x.plain/(.05*flatter+want*.3)));let s=w.reduce((a,b)=>a+b,0);if(!(s>1e-12))return uciToSan(g,C.reduce((a,b)=>Math.abs(b.loss-want)<Math.abs(a.loss-want)?b:a).u);
- let x=rnd()*s,i=0;while((x-=w[i])>0&&i<w.length-1)i++;return uciToSan(g,C[i].u)}
+ const o=style(elo),me=g.turn()==="w",net=await maia(o.net),r=await engine.search(fen,{owner:"cpu",depth:o.d,mpv:all.length});if(!r||!r.lines.length)return null;
+ const v=new Map(r.lines.map(l=>[l.pv[0],ep(l,me)])),top=Math.max(...v.values()),L=net?net.think(fens):all.map(m=>({u:m.from+m.to+(m.promotion||""),san:m.san,p:1/all.length}));
+ /* the same slip costs fewer expected points once the game is nearly decided, so less is let through */
+ const lim=o.tau*Math.max(.15,Math.min(1,4.4*top*(1-top))),w=L.map((m,i)=>net&&m.p<.01&&i>2?0:Math.pow(m.p,1/o.T)*Math.exp(-(((top-(v.get(m.u)??0))/lim)**4)));
+ let s=w.reduce((a,b)=>a+b,0);if(!(s>1e-9))return uciToSan(g,r.lines[0].pv[0]);let x=rnd()*s,i=0;while((x-=w[i])>0&&i<w.length-1)i++;return L[i].san}
 function uciToSan(g,u){try{const m=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});g.undo();return m.san}catch(e){return null}}
