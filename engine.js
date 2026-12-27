@@ -1,3 +1,7 @@
+/* The light Stockfish build reports large advantages on a compressed scale: what Lichess shows as +5.9 comes out as +3.2.
+   This puts its scores on the usual centipawn scale. Knots fitted on 1,816 positions that Lichess had annotated (tools/fit.md). */
+var SCALE=[[0,0],[45,30],[80,78],[125,155],[175,275],[250,450],[350,620],[450,745],[575,900],[800,1240]];
+function rescale(cp){const a=Math.abs(cp);let i=1;while(i<SCALE.length-1&&a>SCALE[i][0])i++;const[p,q]=[SCALE[i-1],SCALE[i]],v=q[1]+(a-q[0])*(q[1]-p[1])/(q[0]-p[0]);return Math.round(cp<0?-v:v)}
 /* Stockfish wrapper: one worker, a job queue, scores always from White's side. */
 class Engine{
  constructor(){this.q=[];this.job=null;this.w=null;this.state="idle";this.cache=new Map();this.onstate=()=>{}}
@@ -39,7 +43,7 @@ class Engine{
   const j=this.job;if(!j)return;
   if(s.startsWith("info")&&s.includes(" pv ")&&!s.includes("bound")){
    const d=+/ depth (\d+)/.exec(s)[1],m=/ score (cp|mate) (-?\d+)/.exec(s),k=+(/ multipv (\d+)/.exec(s)||[0,1])[1];
-   j.lines[k-1]={cp:m[1]==="cp"?+m[2]*j.turn:null,mate:m[1]==="mate"?+m[2]*j.turn:null,pv:s.split(" pv ")[1].trim().split(" "),depth:d};
+   j.lines[k-1]={cp:m[1]==="cp"?rescale(+m[2])*j.turn:null,mate:m[1]==="mate"?+m[2]*j.turn:null,pv:s.split(" pv ")[1].trim().split(" "),depth:d};
    j.depth=j.lines[0]?j.lines[0].depth:d;
    if(j.o.info&&!j.stop&&d>=8&&k===1)j.o.info(this.pack(j));
   }else if(s.startsWith("bestmove")){
@@ -67,21 +71,32 @@ class Cloud{
 function fixPv(g0,pv){const g=new ChessLib.Chess(g0.fen()),out=[],C={e1h1:"e1g1",e1a1:"e1c1",e8h8:"e8g8",e8a8:"e8c8"};
  for(let u of pv){const p=g.get(u.slice(0,2));if(p&&p.type==="k"&&C[u])u=C[u];try{g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch(e){break}out.push(u)}return out}
 
-/* Computer strength, continuous in rating. Below the last row, moves come from a shallow Stockfish search:
-   t spreads the choice over good moves, b is the chance of a slip, cap the largest slip (in expected points).
-   Above it, Stockfish limits its own strength. Rows were ordered by self-play. */
-var CURVE=[[250,1,.30,.30,.70],[450,2,.21,.19,.52],[650,2.7,.16,.14,.44],[850,3.3,.115,.10,.37],[1100,4,.083,.07,.32],[1350,4,.065,.05,.27],[1500,4.5,.052,.035,.22]];
-var UCI_FROM=1500,UCI_SHIFT=0;
+/* Computer strength. Stockfish scores every legal move, then the computer picks one that costs about as much as a real player's would.
+   DECKS: what 16 successive moves cost players of each Lichess rating, in expected points, smallest to largest, measured on
+   510,000 moves of computer-checked games (tools/decks.py). A deck is dealt over 16 moves, so each game gets the same share of
+   good moves and errors for its level, instead of depending on luck. */
+var DECKS=[[400,[0,0,.001,.006,.012,.022,.033,.048,.065,.084,.113,.154,.222,.324,.412,.63]],[600,[0,0,0,.003,.007,.013,.021,.033,.048,.067,.09,.118,.162,.23,.339,.573]],[800,[0,0,0,.001,.005,.009,.015,.024,.035,.05,.07,.096,.135,.195,.3,.525]],
+[1000,[0,0,0,.001,.004,.007,.012,.018,.027,.039,.054,.076,.106,.154,.244,.459]],[1200,[0,0,0,0,.003,.006,.01,.015,.022,.032,.046,.064,.09,.132,.212,.424]],[1400,[0,0,0,0,.002,.005,.009,.013,.02,.028,.04,.057,.08,.117,.188,.388]],
+[1600,[0,0,0,0,.002,.004,.008,.012,.017,.025,.035,.049,.07,.103,.165,.358]],[1800,[0,0,0,0,.001,.004,.006,.01,.015,.022,.031,.043,.062,.091,.148,.329]],[2000,[0,0,0,0,.001,.003,.005,.009,.013,.018,.026,.037,.054,.081,.132,.301]],[2200,[0,0,0,0,0,.002,.004,.007,.011,.015,.022,.031,.046,.07,.117,.276]]];
+var UCI_FROM=2000,MAXSLIP=.45;
 var LEVELS=[["First steps",250],["Beginner",450],["Casual",650],["Improving",850],["Club newcomer",1100],["Club player",1350],["Strong club",1650],["Expert",2050],["Full strength",3000]].map(([n,elo])=>({n,elo}));
-function strength(elo){
- if(elo>=2900)return{full:true};if(elo>UCI_FROM)return{uci:Math.round(Math.max(1320,elo+UCI_SHIFT))};
- let i=0;while(i<CURVE.length-2&&elo>CURVE[i+1][0])i++;const a=CURVE[i],b=CURVE[i+1],f=Math.max(0,Math.min(1,(elo-a[0])/(b[0]-a[0]))),m=k=>a[k]+(b[k]-a[k])*f;return{d:a[1]+(b[1]-a[1])*f,t:m(2),b:m(3),cap:m(4)}}
-async function cpuMove(engine,fen,elo,bookMoves,rnd=Math.random){
- const g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;const L=strength(elo);
+/* Lichess ratings run higher than Chess.com's, mostly at the bottom. Approximate. */
+const lichess=elo=>Math.max(400,Math.min(2200,elo<650?400+(elo-250)*1.5:1000+(elo-650)*.87));
+function deal(elo,rnd=Math.random){
+ const L=lichess(elo);let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),c=a[1].map((x,k)=>Math.min(MAXSLIP,x+(b[1][k]-x)*f));
+ /* two halves of equal weight, so that errors do not bunch up */
+ const h=[[],[]];for(let k=15,s=rnd()<.5?1:0;k>0;k-=2,s^=1){h[s].push(c[k]);h[s^1].push(c[k-1])}
+ return h.flatMap(x=>{for(let k=x.length-1;k;k--){const j=Math.floor(rnd()*(k+1));[x[k],x[j]]=[x[j],x[k]]}return x})}
+async function cpuMove(engine,fen,elo,bookMoves,rnd=Math.random,mem={}){
+ const g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;
  if(bookMoves&&bookMoves.length&&(elo>600||rnd()<.6)){let s=0;const w=bookMoves.map(([m,c])=>(s+=Math.sqrt(c)));const x=rnd()*s,m=bookMoves[w.findIndex(v=>v>=x)];if(m)return m[0]}
- if(L.full||L.uci){const r=await engine.search(fen,{owner:"cpu",elo:L.uci,...(L.uci?{nodes:120000}:{depth:17})});return r&&r.best&&uciToSan(g,r.best)}
- const d=Math.floor(L.d)+(rnd()<L.d%1?1:0),r=await engine.search(fen,{owner:"cpu",depth:d,mpv:Math.min(all.length,30)});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
- const me=g.turn()==="w",c=r.lines.map(l=>({u:l.pv[0],e:ep(l,me,1500)})),top=Math.max(...c.map(x=>x.e));
- if(rnd()<L.b){const s=c.filter(x=>top-x.e>.04&&top-x.e<=L.cap);if(s.length)return uciToSan(g,s[Math.floor(rnd()*s.length)].u)}
- const w=c.map(x=>Math.exp((x.e-top)/L.t*2.2));let x=rnd()*w.reduce((a,b)=>a+b,0),i=0;while((x-=w[i])>0&&i<w.length-1)i++;return uciToSan(g,c[i].u)}
+ if(elo>UCI_FROM){const full=elo>=2900,r=await engine.search(fen,{owner:"cpu",elo:full?0:elo,...(full?{depth:17}:{nodes:120000})});return r&&r.best&&uciToSan(g,r.best)}
+ const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:elo<1400?8:10,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
+ const me=g.turn()==="w",first=new Map(look.lines.map(l=>[l.pv[0],ep(l,me)])),fb=Math.max(...first.values()),c=r.lines.map(l=>({u:l.pv[0],e:ep(l,me)})),top=Math.max(...c.map(x=>x.e));
+ for(const x of c){x.loss=Math.max(0,top-x.e);x.plain=Math.max(0,fb-(first.get(x.u)??0))} /* plain: how much worse it looks at first sight */
+ const open=top>.1&&top<.9;if(!mem.deck||!mem.deck.length||mem.elo!==elo){mem.deck=deal(elo,rnd);mem.elo=elo}
+ let want=.01;if(open){const D=mem.deck,fits=w=>w<.03||c.some(x=>Math.abs(x.loss-w)<=.4*w&&x.plain<.25);let k=D.findIndex(fits);if(k<0)k=0;want=D.splice(k,1)[0]}
+ else if(top<=.1)want=.004;
+ const w=c.map(x=>Math.exp(-Math.abs(x.loss-want)/(.006+.16*want)-x.plain/(.05+want*.5)));let s=w.reduce((a,b)=>a+b,0);if(!(s>1e-12))return uciToSan(g,c.reduce((a,b)=>Math.abs(b.loss-want)<Math.abs(a.loss-want)?b:a).u);
+ let x=rnd()*s,i=0;while((x-=w[i])>0&&i<w.length-1)i++;return uciToSan(g,c[i].u)}
 function uciToSan(g,u){try{const m=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});g.undo();return m.san}catch(e){return null}}

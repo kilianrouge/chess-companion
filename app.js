@@ -27,7 +27,7 @@ function store(){try{localStorage.setItem(slot(),JSON.stringify(snapshot()))}cat
 /* save() keeps things on this device at once and in the repository a few seconds later. save("set") marks a settings change. */
 function save(k){if(k==="set")S.setT=Date.now();clearTimeout(saveT);saveT=setTimeout(()=>{store();later()},300)}
 function restore(o){if(!o)return;Object.assign(S.set,o.set);S.setT=o.setT||0;S.prog=o.prog||{};S.games=o.games||[];S.hist=o.hist||[];S.tab=o.tab||"play";S.draft=o.draft||"";if(o.play&&o.play.tree)S.play=unpackPlay(o.play);
- if(o.an){const t=Tree.from(o.an.tree),m=t.main();t.cur=o.an.at?m[o.an.at-1]||t.root:t.root;const g=S.games.find(x=>x.id===o.an.gid);if(g)applyRv(t,g.rv);S.an={...o.an,tree:t}}}
+ if(o.an){const t=Tree.from(o.an.tree),m=t.main();t.cur=o.an.at?m[o.an.at-1]||t.root:t.root;const g=S.games.find(x=>x.id===o.an.gid);if(g)applyRv(t,g.rs===2&&g.rv);S.an={...o.an,tree:t}}}
 
 /* ---------- sync with the repository ---------- */
 let syncT=0,busy=false,again=false,sync={st:"local",at:0};
@@ -59,7 +59,7 @@ function ladder(){const k=S.hist.map(e=>e.id).join();if(ladderC&&ladderC.k===k)r
 const myRating=()=>ladder().r;
 const score1=g=>g.r==="½-½"?.5:(g.r==="1-0")===(g.me==="w")?1:0;
 /* Adaptive opponent: your rating, nudged by your current run of wins or losses */
-function adaptive(){let f=0;const g=S.games.filter(g=>g.opp&&g.me).slice(0,3).map(score1);if(g[0]===1||g[0]===0)for(const x of g){if(x!==g[0])break;f+=x?35:-35}return Math.max(250,Math.min(2900,Math.round((myRating()+f)/10)*10))}
+function adaptive(){let f=0;const g=S.games.filter(g=>g.opp&&g.me).slice(0,3).map(score1);if(g[0]===1||g[0]===0)for(const x of g){if(x!==g[0])break;f+=x?20:-20}return Math.max(250,Math.min(2900,Math.round((myRating()+f)/10)*10))}
 const oppElo=()=>S.set.opp==="auto"?adaptive():LEVELS[S.set.lv].elo;
 
 /* ---------- opening data ---------- */
@@ -107,7 +107,7 @@ function captured(n,c){const std=S_isStd(n),C=std?{p:8,n:2,b:2,r:2,q:1}:{p:0,n:0
 const fmt=ms=>{ms=Math.max(0,ms);const s=Math.ceil(ms/1000);return ms<10000?(ms/1000).toFixed(1):Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
 function strip(el,n,c,name,sub,o={}){el.hidden=false;el.innerHTML=`<i class="dotc ${c}"></i><span class="nm">${esc(name)}</span><small>${esc(sub||"")}</small>${captured(n,c)}${o.clk!=null?`<span class="clk ${o.on?"on":""} ${o.on&&o.clk<20000?"low":""}" id="clk${c}">${fmt(o.clk)}</span>`:o.think?`<span class="think" role="status" aria-label="Thinking"><i></i><i></i><i></i></span>`:""}`}
 const ART=c=>({best:"best move",book:"book move",forced:"only move"})[c]||CLS[c].n.toLowerCase();
-const NOTED=["brilliant","great","tricky","inaccuracy","mistake","miss","blunder"];
+const NOTED=["brilliant","great","inaccuracy","mistake","miss","blunder"];
 function moveBtns(nodes,cur,one,show){return nodes.map(n=>`${n.ply%2?`<i>${Math.ceil(n.ply/2)}.</i>`:n===nodes[0]?`<i>${Math.ceil(n.ply/2)}...</i>`:""}<button data-n="${reg(n)}" class="${n===cur?"on":""}">${n.san}${n.r&&(!show||show(n))&&NOTED.includes(n.r.cls)?badgeSvg(n.r.cls,16):""}</button>${one?"":n.par.kids[0]===n?n.par.kids.slice(1).map(k=>`<span class="var">(${varLine(k,cur)})</span>`).join(" "):""}`).join("")}
 function varLine(k,cur){const a=[k];let n=k;while(n=n.kids[0])a.push(n);return moveBtns(a,cur,true)}
 let NR=[];const reg=n=>(NR.push(n),NR.length-1);
@@ -139,7 +139,7 @@ function playMove(mv){const P=S.play,t=P.tree;t.cur=P.tip;const n=t.add(mv);if(!
 async function liveEval(n){const P=S.play;if(!P||!n||!showsAny())return;const show=()=>S.play===P&&S.tab==="play"&&render();
  if(n.par){if(n.par.par&&!n.par.r)await judge(n.par,"live",P.rt);if(S.play!==P)return;await judge(n,"live",P.rt);show()}if(S.play===P&&await evalNode(n,"live"))show()}
 async function cpuTurn(){const P=S.play;if(!P||P.over||P.mode!=="cpu"||turnOf(P.tip)===P.side||P.think)return;P.think=true;render();const tip=P.tip,t0=Date.now();await bookP;
- const b=BOOK&&BOOK.get(pos(tip.fen)),bm=b&&tip.ply<10&&S_isStd(tip)?b.m:null;const san=await cpuMove(E,tip.fen,P.elo,bm);await new Promise(r=>setTimeout(r,Math.max(0,450-(Date.now()-t0))));
+ const b=BOOK&&BOOK.get(pos(tip.fen)),bm=b&&tip.ply<10&&S_isStd(tip)?b.m:null;const san=await cpuMove(E,tip.fen,P.elo,bm,Math.random,P.mem=P.mem||{});await new Promise(r=>setTimeout(r,Math.max(0,450-(Date.now()-t0))));
  P.think=false;if(S.play!==P||P.tip!==tip||P.over){if(S.play===P&&!P.over)cpuTurn();return}if(san)playMove(san);else if(S.tab==="play")render()}
 function endGame(o){const P=S.play;if(P.over)return;P.over=o;P.t=Date.now();P.think=false;if(P.clock)P.clock.at=null;snd("end");const N=P.tree.main();
  if(N.length>1){const cm=P.mode==="cpu",cpu=`Computer (${P.elo})`,g={id:P.id,date:Date.now(),w:!cm?"White":P.side==="w"?"You":cpu,b:!cm?"Black":P.side==="b"?"You":cpu,me:cm?P.side:null,r:o.r,why:o.why,fen:P.tree.root.fen,m:N.map(n=>n.san),rt:P.rt,...(cm?{opp:P.elo,rated:!!P.rated}:{})};
@@ -158,7 +158,7 @@ function renderPlay(){const P=S.play;
  if(!P){const s=S.set,b=s.mode==="cpu"&&s.side==="b";drawBoard({fen:START},{flip:b});drawEval(false);$("sTop").hidden=$("sBot").hidden=true;$("panel").innerHTML=setupHtml();$("act").innerHTML='<button class="btn pri" data-a="start">Play</button>';return}
  const n=P.tree.cur,tip=n===P.tip,ev=n.ev,cpu=P.mode==="cpu",vis=n.par&&n.r&&showsN(n),arrows=[],marks=[],mine=!P.over&&tip&&(!cpu||turnOf(n)===P.side),w=whyNode();
  if(tip&&P.hint&&ev&&ev.best){if(P.hint>1)arrows.push([ev.best,"#37a3d8"]);else marks.push(ev.best.slice(0,2))}
- else if(P.why&&w&&w.r&&w.r.best&&NOTED.slice(3).includes(w.r.cls))arrows.push([w.r.best,"#7fa85c"]);
+ else if(P.why&&w&&w.r&&w.r.best&&NOTED.slice(2).includes(w.r.cls))arrows.push([w.r.best,"#7fa85c"]);
  const duo=cpu&&tip&&!P.over&&n.par&&n.par.par&&turnOf(n)===P.side&&n.par.r&&showsN(n.par)?n.par:null;
  drawBoard(n,{flip:P.flip,legal:mine,badge:vis?n.r.cls:null,badge2:duo&&duo.to!==n.to&&duo.to!==n.from?[duo.to,duo.r.cls]:null,arrows,marks});drawEval(cpu&&S.set.sBar?ev||null:false);
  const nm=c=>!cpu?[c==="w"?"White":"Black",""]:c===P.side?["You",P.over&&P.delta!=null?String(P.rt+P.delta):String(P.rt||myRating())]:["Computer",String(P.elo)],left=c=>P.clock?P.clock[c]-(P.clock.at&&turnOf(P.tip)===c?Date.now()-P.clock.at:0):null,bot=P.flip?"b":"w",top=P.flip?"w":"b";
@@ -182,7 +182,7 @@ async function think(){const A=S.an;if(!A||A.edit||A.rev)return;const id=++think
  if(!n.dv&&n.ev&&n.ev.src!=="cloud"&&!new Chess(n.fen).isGameOver()){let last=0;const d=await E.search(n.fen,{depth:18,mpv:3,owner:"an",info:e=>{if(ok()&&e.depth>last&&e.depth>DEPTH){last=e.depth;drawEval(e)}}});if(!ok())return;if(d){n.dv=d;render()}}}
 const FLAG=["brilliant","great","mistake","miss","blunder"],isGame=A=>!!(A.gid||A.names);
 function renderAn(){let A=S.an;if(!A)A=S.an={tree:new Tree(),flip:false,view:"pos"};if(A.edit)return renderEdit();if(A.view!=="game")A.view="pos";const n=A.tree.cur,ev=n.dv||n.ev,h=A.hl||{},nodes=A.tree.main(),flagged=isGame(A)&&n.r&&FLAG.includes(n.r.cls);
- const arrows=(h.ar||[]).map(u=>[u,h.bad?"#e58a3c":"#37a3d8"]);if(!A.hl&&n.r&&NOTED.slice(3).includes(n.r.cls)&&n.r.best)arrows.push([n.r.best,"#7fa85c"]);
+ const arrows=(h.ar||[]).map(u=>[u,h.bad?"#e58a3c":"#37a3d8"]);if(!A.hl&&n.r&&NOTED.slice(2).includes(n.r.cls)&&n.r.best)arrows.push([n.r.best,"#7fa85c"]);
  drawBoard(n,{flip:A.flip,legal:!A.rev,badge:n.r&&!A.hl?n.r.cls:null,arrows,marks:h.sq});drawEval(ev||null);
  const nm=A.names,bot=A.flip?"b":"w",top=A.flip?"w":"b";if(nm){strip($("sTop"),n,top,nm[top],"");strip($("sBot"),n,bot,nm[bot],"")}else $("sTop").hidden=$("sBot").hidden=true;
  let H="";if(A.rev)H=`<div class="end"><h2>Reviewing</h2><div class="bar"><i style="width:${A.rev.p*100}%"></i></div><button class="btn" data-a="stoprev">Stop</button></div>`;
@@ -226,7 +226,7 @@ function reportHtml(A,nodes){if(!nodes.every(n=>n.r))return'<button class="btn p
  const s=stats(nodes),aw=gameAccuracy(s.w.a),ab=gameAccuracy(s.b.a),d=departure(nodes,A.me),nm=A.names||{w:"White",b:"Black"},key=nodes.filter(n=>FLAG.includes(n.r.cls)&&(!A.me||turnOf(n.par)===A.me||/blunder|brill/.test(n.r.cls))),f=v=>v==null?"-":Math.round(v);
  return`<svg id="gr" role="img" aria-label="Evaluation through the game"></svg><div class="acc"><div><b>${f(aw)}</b><span>${esc(nm.w)}</span></div><div><b>${f(ab)}</b><span>${esc(nm.b)}</span></div></div>
  <div class="say">${sayBox(A.sum)}</div>
- ${key.length?`<div>${key.map(n=>`<button class="ln" data-n="${reg(n)}" data-pos="1">${badgeSvg(n.r.cls,22)}<span class="t"><b>${numbered(n.par.fen,[n.san])}</b> ${n.r.best&&NOTED.slice(3).includes(n.r.cls)?`best was ${esc(pvSan(n.par.fen,[n.r.best],1)[0]||"")}`:ART(n.r.cls)}</span></button>`).join("")}</div>`:""}
+ ${key.length?`<div>${key.map(n=>`<button class="ln" data-n="${reg(n)}" data-pos="1">${badgeSvg(n.r.cls,22)}<span class="t"><b>${numbered(n.par.fen,[n.san])}</b> ${n.r.best&&NOTED.slice(2).includes(n.r.cls)?`best was ${esc(pvSan(n.par.fen,[n.r.best],1)[0]||"")}`:ART(n.r.cls)}</span></button>`).join("")}</div>`:""}
  <details><summary>All ratings</summary><table class="cl"><tbody>${Object.keys(CLS).filter(k=>s.w.c[k]||s.b.c[k]).map(k=>`<tr><td>${s.w.c[k]||0}</td><td>${badgeSvg(k,20)}<span>${CLS[k].n}</span></td><td>${s.b.c[k]||0}</td></tr>`).join("")}</tbody></table></details>
  ${d?`<details><summary>Opening${d.name?": "+esc(d.name):""}</summary>${depHtml(d,A.me)}</details>`:""}
  ${!A.gid?`<div class="rw"><span>Save, I played</span><span class="cols"><button data-a="keep" data-v="w" class="cw" aria-label="White"></button><button data-a="keep" data-v="b" class="cb" aria-label="Black"></button></span></div>`:""}`}
@@ -240,7 +240,7 @@ const packRv=N=>N.map(n=>{const l=n.ev.lines[0],r=n.r;return[l.cp,l.mate,l.pv[0]
 function applyRv(t,rv){const N=[t.root,...t.main()];if(!rv||rv.length!==N.length)return;rv.forEach((x,i)=>{const n=N[i];n.ev={lines:[{cp:x[0],mate:x[1],pv:x[2]?[x[2]]:[],...(x[3]?{end:x[3]}:{})}],depth:1,best:x[2]||null};if(x[4])n.r={cls:x[4],acc:x[5],loss:x[6],eB:x[7],txt:x[8],best:x[9],sc:{cp:x[10],mate:x[11],...(x[12]?{end:x[12]}:{})}}})}
 async function review(){const A=S.an;if(!A||A.rev)return;await bookP;E.drop("an");thinkId++;const N=[A.tree.root,...A.tree.main()];A.rev={i:0,p:0};render();
  for(let i=0;i<N.length;i++){await evalNode(N[i],"rev");if(S.an!==A||!A.rev)return;if(i)await judge(N[i],"rev",A.rt);if(S.an!==A||!A.rev)return;if(!N[i].ev||(i&&!N[i].r)){A.rev=null;render();return}A.rev.i=i;A.rev.p=i/N.length;if(S.tab==="an"){A.tree.cur=N[i];render()}}
- A.rev=null;A.view="game";A.tree.cur=N[N.length-1];const g=S.games.find(g=>g.id===A.gid);if(g){const s=stats(N.slice(1));g.acc={w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)};g.rv=packRv(N);save()}if(S.tab==="an"){render();$("main").scrollTop=0}talkGame(A);snd("ok")}
+ A.rev=null;A.view="game";A.tree.cur=N[N.length-1];const g=S.games.find(g=>g.id===A.gid);if(g){const s=stats(N.slice(1));g.acc={w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)};g.rv=packRv(N);g.rs=2;save()}if(S.tab==="an"){render();$("main").scrollTop=0}talkGame(A);snd("ok")}
 /* position editor */
 function startEdit(){const A=S.an,p={};pieces(new Chess(A.tree.cur.fen)).forEach(x=>p[x.square]=x.color+x.type);const f=A.tree.cur.fen.split(" ");A.edit={p,tool:"wp",turn:f[1],cr:f[2]};render()}
 function editFen(e){let r=[];for(let y=8;y;y--){let s="",k=0;for(const f of"abcdefgh"){const p=e.p[f+y];if(!p)k++;else{s+=(k||"")+(p[0]==="w"?p[1].toUpperCase():p[1]);k=0}}r.push(s+(k||""))}const has=(s,p)=>e.p[s]===p;let c="";if(has("e1","wk")){if(e.cr.includes("K")&&has("h1","wr"))c+="K";if(e.cr.includes("Q")&&has("a1","wr"))c+="Q"}if(has("e8","bk")){if(e.cr.includes("k")&&has("h8","br"))c+="k";if(e.cr.includes("q")&&has("a8","br"))c+="q"}return`${r.join("/")} ${e.turn} ${c||"-"} - 0 1`}
@@ -321,7 +321,7 @@ function renderGames(){const G=S.games;act([]);const dl=Object.fromEntries(ladde
  const fix=G.filter(g=>g.me&&(g.fen||START)===START).slice(0,20).map(g=>({g,d:departure(gameNodes(g),g.me)})).filter(x=>x.d&&x.d.san&&x.d.by===x.g.me&&x.d.alts.length).slice(0,3);
  $("panel").innerHTML=ratingHtml()+syncBox()+(fix.length?`<h2>Openings to fix</h2><div class="rows">${fix.map(({g,d})=>`<button class="rw" data-a="${d.rec?"line":"gopen"}" data-v="${d.rec?d.rec.l.key:g.id}" ${d.rec?"":`data-p="${d.ply}"`}><span>${esc(d.name||"Opening")}<small>Move ${d.no}: ${esc(d.san)}, theory is ${esc(d.rec?d.rec.s:d.alts[0])}</small></span>${I("next")}</button>`).join("")}</div>`:"")
  +`<div class="hd"><h2>Games</h2><button class="ico" data-a="amenu" aria-label="Load a game">${I("plus")}</button></div>`+(G.length?`<div class="rows">${G.map(g=>{const op=openingOf(gameNodes(g)),v=g.me?score1(g):null,opp=g.me?(g.me==="w"?g.b:g.w):g.w+" vs "+g.b;return`<button class="rw" data-a="gopen" data-v="${g.id}"><i class="res ${v===1?"win":v===0?"los":""}" aria-label="${v===1?"Won":v===0?"Lost":"Draw"}"></i><span>${esc(opp)}<small>${op?esc(op.n.split(":")[0])+" · ":""}${new Date(g.date).toLocaleDateString(undefined,{day:"numeric",month:"short"})}</small></span><em>${dl[g.id]!=null?(dl[g.id]>=0?"+":"")+dl[g.id]:""}</em></button>`}).join("")}</div>`:'<p class="dim">Your finished games will appear here.</p>');ratingGraph()}
-function openGame(id,ply){const g=S.games.find(g=>g.id===id);if(!g)return;const t=Tree.from(g);applyRv(t,g.rv);t.cur=ply!=null?(t.main()[ply-1]||t.root):t.root;openAn(t,{names:{w:g.w,b:g.b},me:g.me,gid:g.id,rt:g.rt,flip:g.me==="b",sum:g.sum?{txt:g.sum,ai:true}:null,view:ply!=null?"pos":"game"})}
+function openGame(id,ply){const g=S.games.find(g=>g.id===id);if(!g)return;const t=Tree.from(g);applyRv(t,g.rs===2&&g.rv);t.cur=ply!=null?(t.main()[ply-1]||t.root):t.root;openAn(t,{names:{w:g.w,b:g.b},me:g.me,gid:g.id,rt:g.rt,flip:g.me==="b",sum:g.sum?{txt:g.sum,ai:true}:null,view:ply!=null?"pos":"game"})}
 
 /* ---------- controls ---------- */
 function onMove(a,b,p){if(S.tab==="play")return playMove({from:a,to:b,promotion:p});if(S.tab==="open")return trainMove(a,b,p);const A=S.an,n=A.tree.add({from:a,to:b,promotion:p});A.hl=null;sndFor(n);save();render();think()}
@@ -341,7 +341,7 @@ const ACT={
  review(){const g=S.play.id;if(S.games.some(x=>x.id===g)){openGame(g);review()}else ACT.anplay()},review2:review,stoprev(){S.an.rev=null;E.drop("rev");render();think()},
  view:v=>{S.an.view=v;save();render();if(v==="game"){const N=S.an.tree.main();if(N.length&&N.every(n=>n.r))talkGame(S.an)}},hl:v=>{T.pl=true;const h=HL[v];S.an.hl=S.an.hl===h?null:h;const y=$("panel");render();$("main").scrollTo({top:0,behavior:"smooth"})},
  cand:v=>{if(!v)return;onMove(v.slice(0,2),v.slice(2,4),v[4])},copypgn:(v,b)=>copy(pgn(S.an),b),copyfen:(v,b)=>copy(S.an.tree.cur.fen,b),
- keep:v=>{const A=S.an,N=A.tree.main(),nm=A.names||{w:"White",b:"Black"},id="g"+Date.now().toString(36),s=stats(N);A.me=v;A.gid=id;const last=new Chess(N[N.length-1].fen);const r=(A.res&&A.res!=="*"?A.res:last.isCheckmate()?(last.turn()==="w"?"0-1":"1-0"):"*").replace("1/2-1/2","½-½");S.games.unshift({id,date:Date.now(),w:nm.w,b:nm.b,me:v,r,...(A.sum&&A.sum.ai?{sum:A.sum.txt}:{}),why:"",fen:A.tree.root.fen,m:N.map(n=>n.san),acc:{w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)},rv:packRv([A.tree.root,...N])});save();render()},
+ keep:v=>{const A=S.an,N=A.tree.main(),nm=A.names||{w:"White",b:"Black"},id="g"+Date.now().toString(36),s=stats(N);A.me=v;A.gid=id;const last=new Chess(N[N.length-1].fen);const r=(A.res&&A.res!=="*"?A.res:last.isCheckmate()?(last.turn()==="w"?"0-1":"1-0"):"*").replace("1/2-1/2","½-½");S.games.unshift({id,date:Date.now(),w:nm.w,b:nm.b,me:v,r,...(A.sum&&A.sum.ai?{sum:A.sum.txt}:{}),why:"",fen:A.tree.root.fen,m:N.map(n=>n.san),acc:{w:gameAccuracy(s.w.a),b:gameAccuracy(s.b.a)},rv:packRv([A.tree.root,...N]),rs:2});save();render()},
  amenu(){const has=S.tab==="an"&&S.an;sheet("Load",`<textarea id="ptxt" spellcheck="false" placeholder="Paste a PGN or a FEN" aria-label="PGN or FEN">${esc(S.draft)}</textarea><p id="perr" role="alert" class="warn"></p><button class="btn pri" data-a="loadtxt">Load</button><div class="rows"><button class="rw" data-a="edit"><span>Set up a position</span></button><button class="rw" data-a="fresh"><span>Starting position</span></button>${has?`<button class="rw" data-a="copypgn"><span>Copy PGN</span></button><button class="rw" data-a="copyfen"><span>Copy FEN</span></button>`:""}</div>`)},
  loadtxt(){const e=loadText($("ptxt").value);if(e)$("perr").textContent=e;else{S.draft="";save()}},edit(){closeSheet();if(!S.an)S.an={tree:new Tree(),flip:false,view:"pos"};S.tab="an";E.drop("an");startEdit()},fresh(){closeSheet();openAn(new Tree())},
  tool:v=>{S.an.edit.tool=v;render()},clearb(){S.an.edit.p={};render()},eturn:v=>{S.an.edit.turn=v;render()},cr:v=>{const e=S.an.edit;e.cr=e.cr.includes(v)?e.cr.replace(v,""):e.cr.replace("-","")+v;render()},
@@ -359,7 +359,7 @@ function settings(){T.sh="";const s=S.set,C={green:["#eef0e2","#7b9e64"],walnut:
  <label class="rw"><span>Pieces</span><select id="pcset">${[["modern","Modern"],["rounded","Rounded"],["classic","Classic"]].map(([k,t])=>`<option value="${k}" ${k===s.pieces?"selected":""}>${t}</option>`).join("")}</select></label><label class="rw"><span>Sounds</span><input type="checkbox" class="sw" id="snd" ${s.sound?"checked":""}></label></div>
  <h3>During a game</h3>${switches()}
  <div class="rows"><button class="rw" data-a="coachset"><span>AI coach</span><em>${coachAI.cfg?esc(coachAI.cfg.n):"Not connected"}</em>${I("next")}</button></div>
- <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored at the same depth. Expected points lost: excellent up to 0.02, good up to 0.05, inaccuracy up to 0.10, mistake up to 0.20, blunder above. These are the cutoffs Chess.com publishes. Its rating curve is not public, so results can differ slightly.</p></details>
+ <details><summary>How moves are rated</summary><p class="dim">Your move and Stockfish's first choice are scored at the same depth. Expected points lost: excellent up to 0.02, good up to 0.05, inaccuracy up to 0.10, mistake up to 0.20, blunder above. These are the cutoffs Chess.com publishes. Its curve from pawns to expected points is not public, so this uses the open one from Lichess, and results can differ slightly.</p></details>
  <details><summary>Credits</summary><p class="dim"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js 18</a> (GPLv3), <a href="https://lichess.org/api" target="_blank" rel="noopener">Lichess cloud evaluations</a>, <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noopener">Lichess openings</a> (CC0), <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD). Pieces: Staunty and Tatiana by sadsnake1 (CC BY-NC-SA 4.0), Classic by Colin M.L. Burnett (GPLv2+). Not affiliated with Chess.com or Lichess.</p></details>`)}
 function applySet(){document.documentElement.dataset.board=S.set.theme;document.documentElement.dataset.pieces=S.set.pieces;if(S.set.look==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=S.set.look;MY_RATING=myRating()}
 function nameSheet(){T.sh="";const u=remote.user;if(!remote.on)return sheet("Account",'<p>Accounts are not switched on yet. Your progress is kept on this device.</p>');

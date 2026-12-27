@@ -1,15 +1,15 @@
 /* Move ratings. Cutoffs are the expected-points limits Chess.com publishes for its Classification V2
-   (support.chess.com, "How are moves classified?"). Its exact rating curve is not public, so the slope is an estimate. */
+   (support.chess.com, "How are moves classified?"). Its exact curve is not public: this uses the open one from Lichess, the same for every player. */
 var CLS={
  brilliant:{n:"Brilliant",g:"!!",c:"#1fb5a8"},great:{n:"Great",g:"!",c:"#5a86c4"},best:{n:"Best",g:"*",c:"#7faf45"},
  excellent:{n:"Excellent",g:"+",c:"#7faf45"},good:{n:"Good",g:"v",c:"#86a873"},book:{n:"Book",g:"b",c:"#b08a68"},
- tricky:{n:"Tricky",g:"!?",c:"#a579d6"},forced:{n:"Forced",g:">",c:"#8f9894"},
+ forced:{n:"Forced",g:">",c:"#8f9894"},
  inaccuracy:{n:"Inaccuracy",g:"?!",c:"#edbf45"},mistake:{n:"Mistake",g:"?",c:"#f0913f"},miss:{n:"Miss",g:"x",c:"#f2705f"},blunder:{n:"Blunder",g:"??",c:"#e5392f"}};
 var VAL={p:1,n:3,b:3,r:5,q:9,k:100},PN={p:"pawn",n:"knight",b:"bishop",r:"rook",q:"queen",k:"king"};
 var MY_RATING=800;
 /* expected points for White or Black, 0 to 1 */
-function ep(l,white,rating=MY_RATING){
- let v;if(l.mate!=null)v=l.mate>0?1:l.mate<0?0:.5;else{const k=.00368-(2300-Math.max(300,Math.min(2800,rating)))*7.9e-7;v=1/(1+Math.exp(-k*l.cp))}
+function ep(l,white){
+ let v;if(l.mate!=null)v=l.mate>0?1:l.mate<0?0:.5;else v=1/(1+Math.exp(-.00368*l.cp));
  return white?v:1-v}
 function endLine(g){return g.isCheckmate()?{cp:null,mate:g.turn()==="w"?-1:1,pv:[],end:g.turn()==="w"?"0-1":"1-0"}:{cp:0,mate:null,pv:[],end:"½-½"}}
 /* material the side `by` wins by starting captures on sq */
@@ -81,9 +81,7 @@ function rate(fenBefore,node,evB,evA,opt={}){
  if(same||loss<=.001){out.cls="best";return out}
  if(loss<=.02){out.cls="excellent";return out}
  if(opt.prevLoss>=.10&&loss>=.10&&eA<=.62&&eA>=(opt.prevE??0)-.08){out.cls="miss";return out}
- if(loss<=.10){const i=ideas(fenBefore,node.san),retreat=white?node.to[1]<node.from[1]:node.to[1]>node.from[1];
-  if(!recapture&&!retreat&&((offer>=2&&(evA.lines[0].pv[0]||"").slice(2,4)!==node.to)||i.list.some(x=>x.startsWith("forks")))){out.cls="tricky";return out}
-  out.cls=loss<=.05?"good":"inaccuracy";return out}
+ if(loss<=.10){out.cls=loss<=.05?"good":"inaccuracy";return out}
  out.cls=loss<=.20?"mistake":"blunder";return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}
@@ -107,5 +105,4 @@ function explain(fenBefore,node,evB,evA,r){
  else if(reply){const lost=bal0-settle(node.fen,l.pv).bal*s,rp=phrase(reply);
   if(lost>=1)why=`After ${reply.san} it loses ${amount(lost)}.`;else if(bs>=1&&!(top.mate!=null&&top.mate*s>0))return`It misses ${bi.san}, which wins ${amount(bs)}${bp?" and "+bp:""}.`.replace(/ and (takes|wins)[^.]*(?=\.)/,"");
   else why=`It gives the opponent ${reply.san}${rp?", which "+rp:""}.`}
- if(c==="tricky")return`${me?node.san+" "+me+". ":""}It sets a problem, though it is not the most accurate. ${bestTxt}`;
  return`${why} ${bestTxt}`}
