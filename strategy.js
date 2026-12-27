@@ -1,8 +1,8 @@
 /* Turns a position into words: verdict, urgent matters, plans for each side. */
-function strategy(fen,ev,threat){
+function strategy(fen,ev,threat,pr){
  const g=new ChessLib.Chess(fen),W="w",B="b",N={w:"White",b:"Black"},op=c=>c==="w"?"b":"w",turn=g.turn();
  const P=pieces(g),of=(c,t)=>P.filter(p=>p.color===c&&(!t||t.includes(p.type))),file=s=>s.charCodeAt(0)-97,rank=(s,c)=>c==="w"?+s[1]:9-+s[1];
- const eg=endgame(g),mv=+fen.split(" ")[5],mat=material(g),top=ev&&ev.lines[0];
+ const eg=endgame(g),mv=+fen.split(" ")[5],top=ev&&ev.lines[0];pr=pr||flat(fen);const mat=calm(g,pr);
  const sq=(f,r,c)=>String.fromCharCode(97+f)+(c==="w"?r:9-r),king={w:of(W,"k")[0].square,b:of(B,"k")[0].square},cr=fen.split(" ")[2];
  const S={};
  for(const c of[W,B]){const o=op(c),s=S[c]={},ps=of(c,"p"),fs=ps.map(p=>file(p.square)),os=of(o,"p");
@@ -36,19 +36,20 @@ function strategy(fen,ev,threat){
    if(a>=35){const c=x>0?"w":"b",o=op(c);if(mv<=16&&S[c].lead-S[o].lead>=2)why.push("faster development");if(!eg&&S[c].wing!=="c"&&S[o].wing==="c"&&S[o].q+S[c].q>0)why.push("a safer king");if(S[c].passed.length&&eg)why.push("a passed pawn");if(S[c].bpair)why.push("the bishop pair");if(S[o].isolated.length+S[o].doubled.length>S[c].isolated.length+S[c].doubled.length+1)why.push("the healthier pawns")}
    if(why.length)v+=` Main reason${why.length>1?"s":""}: ${list(why.slice(0,3))}.`;
    if(m<=-1&&a>=35&&Math.abs(settle(fen,top.pv).bal-mat)<1)v+=` This is despite being down ${amount(m)}, so activity matters more than material here.`;
-   if(a<35&&Math.abs(mat)>=1)v+=` ${nm(mat)} has ${amount(mat)} more, and ${N[mat>0?"b":"w"]} has compensation in activity.`}}
+   if(a<35&&Math.abs(mat)>=1&&Math.abs(settle(fen,top.pv).bal-mat)<1)v+=` ${nm(mat)} has ${amount(mat)} more, and ${N[mat>0?"b":"w"]} has compensation in activity.`}}
  else v="Waiting for the engine's evaluation.";
 
  /* urgent */
  const now=[];
  if(!g.isGameOver()){
   if(g.inCheck())now.push({t:`${N[turn]} is in check`,d:"Dealing with the check comes before any plan.",sq:[king[turn]]});
-  if(top){const i=ideas(fen,top.pv[0]),me=turn==="w"?1:-1,gain=settle(fen,top.pv).bal*me-mat*me;
+  if(top){const i=ideas(fen,top.pv[0],pr),me=turn==="w"?1:-1,G=gained(settle(fen,top.pv).bal*me,pr),gain=G.v,line=()=>`The line is ${numbered(fen,pvSan(fen,top.pv,6))}.`;
    if(top.mate!=null&&top.mate*me>0)now.push({t:`${N[turn]} can force mate`,d:`Start with ${i.san}: ${numbered(fen,pvSan(fen,top.pv,7))}.`,ar:[top.pv[0]]});
-   else if(gain>=2||(gain>=1&&i.m&&i.m.captured))now.push({t:`${N[turn]} can win ${amount(gain)}`,d:`The line is ${numbered(fen,pvSan(fen,top.pv,6))}.`,ar:[top.pv[0]]})}
-  if(threat&&threat.lines[0]){const o=op(turn),s=o==="w"?1:-1,tl=threat.lines[0],i=ideas(threat.fen,tl.pv[0]),gain=settle(threat.fen,tl.pv).bal*s-mat*s;
+   else if(gain>=2||(gain>=1&&i.m&&i.m.captured))now.push({t:`${N[turn]} can ${G.k==="wins"?"win":"win back"} ${amount(gain)}`,d:line(),ar:[top.pv[0]]});
+   else if(G.k==="even"&&i.m&&i.m.captured&&i.m.to===pr.to)now.push({t:`${N[turn]} can recapture on ${pr.to}`,d:`${i.san} completes the exchange.`,ar:[top.pv[0]]})}
+  if(threat&&threat.lines[0]){const o=op(turn),s=o==="w"?1:-1,tl=threat.lines[0],i=ideas(threat.fen,tl.pv[0]),G=gained(settle(threat.fen,tl.pv).bal*s,other(pr)),gain=G.v;
    if(tl.mate!=null&&tl.mate*s>0&&Math.abs(tl.mate)<6)now.push({t:`${N[o]} threatens checkmate`,d:`If ${N[turn]} does nothing, ${i.san} leads to mate in ${Math.abs(tl.mate)}.`,ar:[tl.pv[0]],bad:1});
-   else if(i.san&&i.m&&gain>=1&&(i.m.captured||gain>=3)&&!i.list.some(x=>x.startsWith("moves the")||x.startsWith("trades")))now.push({t:`${N[o]} threatens ${i.san}`,d:`Left alone, it wins ${amount(gain)}.`,ar:[tl.pv[0]],bad:1})}
+   else if(i.san&&i.m&&gain>=1&&(i.m.captured||gain>=3)&&!i.list.some(x=>x.startsWith("moves the")||x.startsWith("trades")))now.push({t:`${N[o]} threatens ${i.san}`,d:`Left alone, it ${G.k} ${amount(gain)}.`,ar:[tl.pv[0]],bad:1})}
   if(!now.length){const h=S[turn].hang[0];if(h&&h.loss>=2)now.push({t:`The ${PN[h.type]} on ${h.square} needs attention`,d:"It is attacked more than it is defended.",sq:[h.square],bad:1})}}
 
  /* plans */
@@ -86,5 +87,5 @@ function strategy(fen,ev,threat){
   plans[c]=L.sort((a,b)=>b.w-a.w).slice(0,4)}
 
  /* candidate moves */
- const cand=ev?ev.lines.slice(0,3).map(l=>{const i=ideas(fen,l.pv[0]);return{u:l.pv[0],san:i.san,why:phrase(i,2),l,line:numbered(fen,pvSan(fen,l.pv,6))}}).filter(x=>x.san):[];
+ const cand=ev?ev.lines.slice(0,3).map(l=>{const i=ideas(fen,l.pv[0],pr);return{u:l.pv[0],san:i.san,why:phrase(i,2),l,line:numbered(fen,pvSan(fen,l.pv,6))}}).filter(x=>x.san):[];
  return{verdict:v,now,plans,cand,S,phase:eg?"Endgame":mv<=10?"Opening":"Middlegame"}}

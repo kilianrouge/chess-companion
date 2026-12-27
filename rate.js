@@ -21,27 +21,43 @@ function see(g,sq,by){
 function pieces(g){const r=[];for(const row of g.board())for(const p of row)if(p)r.push(p);return r}
 function hanging(g,color){const by=color==="w"?"b":"w";return pieces(g).filter(p=>p.color===color&&p.type!=="k").map(p=>({...p,loss:see(g,p.square,by)})).filter(p=>p.loss>0).sort((a,b)=>b.loss-a.loss)}
 function material(g){let v=0;for(const p of pieces(g))if(p.type!=="k")v+=(p.color==="w"?1:-1)*VAL[p.type];return v}
-/* material balance (White minus Black) once a line calms down */
+const matOf=fen=>{let v=0;for(const c of fen.split(" ")[0]){const x=VAL[c.toLowerCase()];if(x&&x<100)v+=c<"a"?x:-x}return v};
+/* What the last moves did to the material, seen by the side to move at node n. An exchange that is still going on is not a gain
+   or a loss: up and dn compare with the balance before the exchange began. top and low also look back a few moves, to tell winning
+   material from winning it back. n: {fen,san,to,cap,par} */
+function prior(n){const s=n.fen.split(" ")[1]==="w"?1:-1,X=[];for(let q=n;q&&X.length<10;q=q.par)X.push(q);const b=X.map(x=>matOf(x.fen)*s),chk=x=>/[+#]/.test(x.san||""),cap=x=>x.cap||x.promo;let k=0;
+ for(let i=0;i<Math.min(7,X.length-1);i++){if(cap(X[i]))k=i+1;else if(!chk(X[i])&&!chk(X[i+1]))break}
+ const up=Math.max(b[0],b[k]),dn=Math.min(b[0],b[k]);let top=up,low=dn;for(let j=k+1;j<X.length;j++)if(!(cap(X[j])&&cap(X[j-1]))){top=Math.max(top,b[j]);low=Math.min(low,b[j])}
+ return{to:n.cap?n.to:null,cap:n.cap||null,now:b[0],up,dn,top,low}}
+const flat=fen=>{const v=matOf(fen)*(fen.split(" ")[1]==="w"?1:-1);return{to:null,cap:null,now:v,up:v,dn:v,top:v,low:v}};
+/* the same history for the other side */
+const other=p=>({to:null,cap:null,now:-p.now,up:-p.dn,dn:-p.up,top:-p.low,low:-p.top});
+/* what a line that ends with balance bal really brings: new material, material won back, or only the end of an exchange */
+function gained(bal,p){if(bal-p.now<1)return{k:"",v:0};if(bal-p.top>=1)return{k:"wins",v:bal-p.top};if(bal-p.up>=1)return{k:"wins back",v:bal-p.up};return{k:"even",v:0,part:bal<=p.up-1}}
+/* balance if the side to move first finishes the exchange the opponent has just made */
+function calm(g,p){const s=g.turn()==="w"?1:-1;return material(g)+(p&&p.to?s*see(g,p.to,g.turn()):0)}
+/* material balance (White minus Black) once a line calms down. If the line stops on a capture, the recapture is counted too */
 function settle(fen,pv,max=9){
  const g=new ChessLib.Chess(fen);let bal=material(g),n=0;
  for(let i=0;i<Math.min(pv.length,max);i++){let m;try{m=g.move({from:pv[i].slice(0,2),to:pv[i].slice(2,4),promotion:pv[i][4]})}catch(e){break}
-  const nx=pv[i+1],t=nx&&g.get(nx.slice(2,4));if(!(t||(nx&&nx[4]))&&!g.inCheck()){bal=material(g);n=i+1}}
+  const nx=pv[i+1],t=nx&&g.get(nx.slice(2,4));if(!(t||(nx&&nx[4]))&&(!g.inCheck()||!nx)){bal=material(g);if(!nx&&m.captured)bal+=(m.color==="w"?-1:1)*see(g,m.to,g.turn());n=i+1}}
  return{bal,n}}
-function amount(v){v=Math.abs(v);return v<1?"nothing":v===1?"a pawn":v===2?"about two pawns' worth of material":v===3?"a minor piece":v===4?"a piece and a pawn":v===5?"a rook":v<8?"several pieces' worth of material":v<=10?"a queen's worth of material":"a lot of material"}
+function amount(v){v=Math.abs(v);return v<1?"nothing":v===1?"a pawn":v===2?"about two pawns' worth of material":v===3?"a minor piece":v===4?"a piece and a pawn":v===5?"a rook":v<8?"more than a rook's worth of material":v<=10?"a queen's worth of material":"a lot of material"}
 function pvSan(fen,pv,n=6){const g=new ChessLib.Chess(fen),r=[];for(const u of pv.slice(0,n)){try{r.push(g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}).san)}catch(e){break}}return r}
 function numbered(fen,sans){const p=fen.split(" ");let n=+p[5],w=p[1]==="w",o="";sans.forEach((s,i)=>{if(w)o+=(o?" ":"")+n+"."+s;else{o+=(o?" ":"")+(i?"":n+"...")+s;n++}w=!w});return o}
 /* What a move does, as verb phrases */
-function ideas(fen,mv,prevTo){
+/* prev: what prior() returns, or just the square of the capture that came before */
+function ideas(fen,mv,prev){
  const g=new ChessLib.Chess(fen),me=g.turn(),op=me==="w"?"b":"w",hb=hanging(g,me);let m;
  try{m=g.move(typeof mv==="string"&&/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(mv)?{from:mv.slice(0,2),to:mv.slice(2,4),promotion:mv[4]}:mv)}catch(e){return{san:"",list:[],m:null}}
  const L=[],p=m.piece,home=me==="w"?"1":"8";
  if(g.isCheckmate())return{san:m.san,m,list:["is checkmate"]};
  const risk=see(g,m.to,op),cv=m.captured?VAL[m.captured]:0;
- if(m.captured){const free=!risk,net=cv-risk;L.push(prevTo===m.to?`recaptures the ${PN[m.captured]}`:free?`takes the ${PN[m.captured]} for free`:net>0?`wins material by taking the ${PN[m.captured]}`:net<0?`gives up the ${PN[m.piece]} for a ${PN[m.captured]}`:`trades on ${m.to}`)}
+ if(m.captured){const free=!risk,net=cv-risk,to=prev&&typeof prev==="object"?prev.to:prev,owed=prev&&typeof prev==="object"?prev.top-prev.now:0;L.push(to===m.to?`recaptures the ${PN[m.captured]}`:owed>=1&&net>0&&net<=owed?(net>=cv?`wins back a ${PN[m.captured]}`:`wins back material by taking the ${PN[m.captured]}`):free?`takes the ${PN[m.captured]} for free`:net>0?`wins material by taking the ${PN[m.captured]}`:net<0?`gives up the ${PN[m.piece]} for a ${PN[m.captured]}`:`trades on ${m.to}`)}
  if(m.promotion)L.push(`promotes to a ${PN[m.promotion]}`);
  if(m.isKingsideCastle()||m.isQueensideCastle())L.push("brings the king to safety");
  const hit=pieces(g).filter(t=>t.color===op&&(t.type==="k"?g.inCheck()&&g.attackers(t.square,me).includes(m.to):g.attackers(t.square,me).includes(m.to)&&(see(g,t.square,me)>0)));
- if(!risk&&hit.length>1)L.push(`forks the ${hit.sort((a,b)=>VAL[b.type]-VAL[a.type]).slice(0,2).map(t=>PN[t.type]).join(" and the ")}`);
+ if(!risk&&hit.length>1)L.push(`forks the ${hit.sort((a,b)=>VAL[b.type]-VAL[a.type]).slice(0,2).map(t=>PN[t.type]+(t.type==="k"?"":" on "+t.square)).join(" and the ")}`);
  else{if(g.inCheck())L.push("gives check");const t=hit.find(t=>t.type!=="k");if(t&&!risk)L.push(`attacks the ${PN[t.type]} on ${t.square}`)}
  /* pieces of mine that now see through the square just left */
  const old=new ChessLib.Chess(fen);for(const t of pieces(g)){if(t.color!==op||L.length>2)continue;const was=old.attackers(t.square,me),by=g.attackers(t.square,me).find(s=>s!==m.to&&!was.includes(s)&&"brq".includes(g.get(s).type));
@@ -77,32 +93,66 @@ function rate(fenBefore,node,evB,evA,opt={}){
    if(!loose.has(mine?node.from:p.square)||(mine&&safeExit(g,node.from,op)))offer=Math.max(offer,v)}}
  const second=L[1],e2=second?ep(second,white,R):0;
  if((same||loss<.02)&&offer>=(novice?1.9:2.5)&&eA>=.5&&(e2<.9||!second)&&!recapture&&node.piece!=="k"){out.cls="brilliant";return out}
- if(same&&second&&(!g.inCheck()||legal>3)&&!recapture&&!mated&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=2)){out.cls="great";return out}
+ if(same&&second&&(!g.inCheck()||legal>3)&&!recapture&&!mated&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
  if(same||loss<=.001){out.cls="best";return out}
  if(loss<=.02){out.cls="excellent";return out}
- if(opt.prevLoss>=.10&&loss>=.10&&eA<=.62&&eA>=(opt.prevE??0)-.08){out.cls="miss";return out}
- if(loss<=.10){out.cls=loss<=.05?"good":"inaccuracy";return out}
- out.cls=loss<=.20?"mistake":"blunder";return out}
+ /* Same loss, different fault. Miss: a good chance let go, without becoming worse or losing material. Blunder: loses material, allows
+    mate, or ruins the position. A costly move that does neither is a mistake. */
+ if(loss>.10){const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
+  if(!mate&&gone<1&&eB>=.6&&eA>=.42)out.cls="miss";else out.cls=loss>.20&&(mate||gone>=2||loss>.28)?"blunder":"mistake";return out}
+ out.cls=loss<=.05?"good":"inaccuracy";return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}
 function gameAccuracy(a){if(!a.length)return null;const m=a.reduce((x,y)=>x+y,0)/a.length,h=a.length/a.reduce((x,y)=>x+1/Math.max(y,5),0);return(m+h)/2}
 
+/* Is a claim about material in line with the engine's score? bal and cp are seen by the same side */
+const sure=(bal,cp)=>bal>=1?cp>=45*Math.min(bal,6):bal<=-1?cp<=-45*Math.min(-bal,6):true;
+const home=(g,c)=>pieces(g).filter(p=>p.color===c&&"nb".includes(p.type)&&p.square[1]!==(c==="w"?"1":"8")).length;
+const kingSq=(g,c)=>pieces(g).find(p=>p.type==="k"&&p.color===c).square;
+/* What side c gets out of an engine line: a check or fork, a break in the centre against an uncastled king, or a target that falls.
+   Returns the number of half-moves needed to show it, and the words. */
+function point(fen,pv,c,node){
+ const o=c==="w"?"b":"w",C=c==="w"?"White":"Black",O=c==="w"?"Black":"White",g0=new ChessLib.Chess(fen),k0=kingSq(g0,o),stuck="de".includes(k0[0])&&k0[1]===(o==="w"?"1":"8"),lead=home(g0,c)-home(g0,o),mine=kingSq(g0,c),safe="abcgh".includes(mine[0]);
+ let n={fen,san:"",to:node&&node.to,cap:node&&node.cap,par:node&&node.par||null},tac=null,brk=null,hit=null;const gone=new Set();
+ for(let k=0;k<Math.min(pv.length,11);k++){const g=new ChessLib.Chess(n.fen),own=g.turn()===c,u=pv[k],to=u.slice(2,4),t=g.get(to),win=own&&t&&n.to!==to?see(g,to,c):0,i=ideas(n.fen,u,prior(n));if(!i.m)break;
+  if(own){
+   if(!tac&&k<5){const x=i.list.find(l=>/^(forks|uncovers|is checkmate)/.test(l))||(k<3&&i.list.find(l=>/^attacks the (queen|rook)/.test(l)));if(x)tac={k,t:x,san:i.san}}
+   if(!brk&&k<6&&stuck&&(safe||lead>=2)&&i.m.piece==="p"&&("de".includes(to[0])&&"45".includes(to[1])))brk={k,san:i.san};
+   if(!hit&&win>=1)hit={k,sq:to,p:t.type,san:i.san,win}}
+  n={fen:i.m.after,san:i.san,to:i.m.to,cap:i.m.captured,promo:i.m.promotion,par:n}}
+ /* no single blow: which enemy piece or pawn comes under more pressure? */
+ let press=null;if(!tac&&!brk&&!hit){const m=Math.min(pv.length-1,4),g1=new ChessLib.Chess(fen);try{for(const u of pv.slice(0,m+1))g1.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch(e){}
+  for(const q of pieces(g1))if(q.color===o&&q.type!=="k"){const a=g1.attackers(q.square,c).length,b=g0.attackers(q.square,c).length,d=g1.attackers(q.square,o).length;if(a>b&&a>=2&&(!press||a-d>press.v))press={v:a-d,sq:q.square,p:q.type}}}
+ return{tac,brk,hit,press,lead,C,O,k0,devC:home(g0,c),devO:home(g0,o)}}
+/* tells the line up to its point. start: the text before it, bal: material the line wins, if any */
+function tellPoint(fen,pv,p,won){
+ const show=k=>numbered(fen,pvSan(fen,pv,k+1));let t="",dev=false;
+ if(p.tac&&p.tac.k<3&&!(p.brk&&p.brk.k<p.tac.k)){t=`${show(p.tac.k)}${p.tac.k?`, and ${p.tac.san}`:", which"} ${p.tac.t}`;if(won)t+=`${p.tac.k?" and":" and"} ${won}`}
+ else if(p.brk){t=`${show(p.brk.k)}, which opens the centre while ${p.O}'s king is still on ${p.k0}`;dev=p.lead>=1;if(won&&p.hit)t+=`, and ${won}`}
+ else if(p.hit){t=won?`${show(p.hit.k)}, which ${won}`:`${show(p.hit.k)}, taking the ${PN[p.hit.p]} on ${p.hit.sq}`}
+ else{t=show(Math.min(p.press?4:2,pv.length-1));t+=won?`, which ${won}`:p.press?`, with growing pressure on the ${PN[p.press.p]} on ${p.press.sq}`:""}
+ return t+"."+(dev?` ${p.C} has developed ${p.devC} minor piece${p.devC>1?"s":""}, ${p.O} ${p.devO?"only "+p.devO:"none"}.`:"")}
 /* One short coach paragraph about a move */
 function explain(fenBefore,node,evB,evA,r){
- const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",s=white?1:-1,it=ideas(fenBefore,node.san),me=phrase(it),top=evB.lines[0];
+ const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",s=white?1:-1,me=white?"w":"b",op=white?"b":"w",pr=node.par?prior(node.par):flat(fenBefore),it=ideas(fenBefore,node.san,pr),does=phrase(it),top=evB.lines[0];
  const after=new ChessLib.Chess(node.fen);
  if(after.isCheckmate())return"Checkmate.";if(after.isStalemate())return"Stalemate. The game is a draw.";
- const best=top.pv[0],bi=ideas(fenBefore,best),bp=phrase(bi),bal0=material(g)*s,bs=settle(fenBefore,top.pv).bal*s-bal0;
- const bestTxt=top.mate!=null&&top.mate*s>0?`${bi.san} forces checkmate in ${Math.abs(top.mate)}.`:bs>=1?`${bi.san} was best and wins ${amount(bs)}.`:`${bi.san} was best${bp?": it "+bp:""}.`;
- const c=r.cls;
- if(c==="book")return me?`Known opening theory. It ${me}.`:"Known opening theory.";
+ const best=top.pv[0],bi=ideas(fenBefore,best,pr),forced=top.mate!=null&&top.mate*s>0,end=settle(fenBefore,top.pv,14).bal*s,G=gained(end,pr),okB=forced||top.mate==null&&sure(end,top.cp*s),won=okB&&G.v?`${G.k} ${amount(G.v)}`:"";
+ /* the best move, with what it prepares */
+ const own=pvSan(fenBefore,top.pv,6).filter((x,i)=>i%2===0),castle=own.slice(1).some(x=>x.startsWith("O-O"))&&"de".includes(kingSq(g,me)[0]),bl=bi.list.slice(0,2).join(" and ")+(castle&&bi.list.length<2?`${bi.list.length?" and ":""}prepares to castle`:"");
+ const bestTxt=forced?`${bi.san} forces checkmate in ${Math.abs(top.mate)}.`:won?`${bi.san} was best and ${won}.`:`${bi.san} was best${bl?": it "+bl:""}.`,c=r.cls;
+ if(c==="book")return does?`Known opening theory. It ${does}.`:"Known opening theory.";
  if(c==="forced")return"The only legal move.";
  if(c==="brilliant")return`A sound sacrifice. ${node.san} offers material, and taking it does not help the opponent.`;
- if(c==="great")return`The only move that keeps the ${r.eA>=.58?"advantage":"balance"} here${me?". It "+me:""}.`;
- if(c==="best"||c==="excellent"||c==="good"){let t=me?`${node.san} ${me}.`:c==="best"?"The engine's first choice.":"A sound move.";if(c==="good")t+=" "+bestTxt.replace(" was best"," was a little better");return t}
- const l=evA.lines[0],reply=l&&l.pv[0]?ideas(node.fen,l.pv[0],node.cap?node.to:null):null;let why="";
- if(l&&l.mate!=null&&l.mate*s<0)why=`This allows checkmate in ${Math.abs(l.mate)}, starting with ${reply.san}.`;
- else if(reply){const lost=bal0-settle(node.fen,l.pv).bal*s,rp=phrase(reply);
-  if(lost>=1)why=`After ${reply.san} it loses ${amount(lost)}.`;else if(bs>=1&&!(top.mate!=null&&top.mate*s>0))return`It misses ${bi.san}, which wins ${amount(bs)}${bp?" and "+bp:""}.`.replace(/ and (takes|wins)[^.]*(?=\.)/,"");
-  else why=`It gives the opponent ${reply.san}${rp?", which "+rp:""}.`}
- return`${why} ${bestTxt}`}
+ if(c==="great")return`The only move that keeps the ${r.eA>=.58?"advantage":"balance"} here${does?". It "+does:""}.`;
+ if(c==="best"||c==="excellent"||c==="good"){let t=does?`${node.san} ${does}.`:c==="best"?"The engine's first choice.":"A sound move.";if(c==="good")t+=" "+bestTxt.replace(" was best"," was a little better");return t}
+ const l=evA.lines[0],OP=white?"Black":"White";if(!l||!l.pv[0])return bestTxt;
+ if(l.mate!=null&&l.mate*s<0)return`This allows checkmate in ${Math.abs(l.mate)}, starting with ${ideas(node.fen,l.pv[0]).san}. ${bestTxt}`;
+ const fin=settle(node.fen,l.pv,14).bal*s,lost=l.mate==null&&sure(fin,l.cp*s)?pr.dn-fin:0,missed=forced||r.eB>=.6&&r.eA>=.42;
+ if(lost<1&&missed){if(forced)return`It misses a forced checkmate. ${bestTxt}`;
+  if(G.k==="even"&&bi.m&&bi.m.to===pr.to)return`It does not take back. ${bi.san} recaptures the ${PN[bi.m.captured]}${G.part?"":" and completes the exchange"}.`;
+  const p=point(fenBefore,top.pv,me,node.par);return`${white?"White":"Black"} had a chance here. Stronger was ${tellPoint(fenBefore,top.pv,p,won)}`}
+ const p=point(node.fen,l.pv,op,node.par?node:null);let t=`${OP}'s best answer is ${tellPoint(node.fen,l.pv,p,lost>=1?"wins "+amount(lost):"")}`;
+ /* did the piece that moved stop guarding what falls? */
+ if(p.hit&&p.hit.sq!==node.to&&g.attackers(p.hit.sq,me).includes(node.from)&&!after.attackers(p.hit.sq,me).includes(node.to))t+=` The ${PN[node.piece||"p"]} no longer protects ${p.hit.sq}.`;
+ return`${t} ${bestTxt}`}

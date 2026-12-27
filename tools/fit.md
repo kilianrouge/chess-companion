@@ -6,3 +6,4 @@ Lichess's own computer verdicts (2,085 moves). Each move was scored by the app's
 - Raw scores of the light Stockfish build are compressed: 3.2 where Lichess shows 5.9. `rescale` in `engine.js` corrects this.
 - Before (compressed scores, softer curve for low ratings): 57% of Lichess blunders were shown as blunder or miss.
 - After: 71%, and 3% of them are shown as good or best.
+- Labels now look at the kind of error (miss, mistake, blunder), not only its size. 67% of Lichess blunders are shown as blunder or miss, 19% as mistake, 4% as good or best.

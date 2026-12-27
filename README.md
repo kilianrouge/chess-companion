@@ -7,7 +7,7 @@ A chess trainer that runs in the browser and installs on a phone's Home Screen.
 - **Play** the computer (adapting or fixed strength, rated or unrated) or a friend on the same screen.
 - **Move ratings** from Brilliant to Blunder, with separate switches for your moves, the opponent's moves and the evaluation bar.
 - **Analyse** a game (PGN) or position (FEN or board editor), with explanations on request, questions, and an optional AI coach.
-- **Openings:** 94 explained lines in 9 courses, 42 drills on common mistakes, practice against real replies, a move explorer, and 3,865 named lines, with spaced repetition.
+- **Openings:** 94 explained lines in 9 courses, 40 drills on common mistakes, practice against real replies, a move explorer, and 3,865 named lines, with spaced repetition.
 - **Games:** rating history, reviews and opening feedback.
 
 ## How moves are rated
