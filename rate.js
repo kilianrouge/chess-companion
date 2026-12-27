@@ -99,17 +99,21 @@ function rate(fenBefore,node,evB,evA,opt={}){
  if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=(novice?.12:.16)&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
  if(same||loss<=.001){out.cls="best";return out}
  /* what the move costs in material, once the exchanges are over, when the engine's score agrees */
- const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
+ const s=white?1:-1,pr=node.par?prior(node.par):flat(fenBefore),fin=settle(node.fen,src.pv||[],14).bal*s,soon=settle(node.fen,src.pv||[],7).bal*s,gone=src.mate==null&&sure(fin,src.cp*s)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
+ const keep=settle(fenBefore,top.pv,7).bal*s,extra=top.mate==null&&src.mate==null&&(top.cp-src.cp)*s>=25&&sure(soon,src.cp*s)?keep-soon:0;
  const quick=top.mate!=null&&top.mate*s>0&&Math.abs(top.mate)<=3&&!(src.mate!=null&&src.mate*s>0);
- /* Quiet moves are judged on expected points alone. A lost piece or a mate is a blunder even when the game was already leaning one way. */
+ /* Quiet moves are judged on expected points and are never worse than a mistake. A blunder is a lost piece or an allowed mate. */
  if(mate&&eB>=.2)out.cls="blunder";
- else if(gone>=2.5&&loss>=.04)out.cls=loss>=.10?"blunder":"mistake";
+ else if(gone>=2.5&&loss>=.04)out.cls=loss>=.10&&pr.dn-soon>=2.5?"blunder":"mistake"; /* a blunder shows within three moves */
  else if(quick)out.cls="miss";
+ /* Giving away more than the best move does is never a good move, even in a game that is already decided */
+ else if(extra>=2.5)out.cls="mistake";
+ else if(extra>=1&&loss<=.10)out.cls="inaccuracy";
  else if(loss<=.02)out.cls="excellent";
  else if(loss<=.05)out.cls="good";
  else if(loss<=.10)out.cls="inaccuracy";
  else if(gone<1&&eB>=.6&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
- else out.cls=loss>.20?"blunder":"mistake";
+ else out.cls="mistake";
  return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}
@@ -146,6 +150,10 @@ function tellPoint(fen,pv,p,won){
 function explain(fenBefore,node,evB,evA,r){
  const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",s=white?1:-1,me=white?"w":"b",op=white?"b":"w",pr=node.par?prior(node.par):flat(fenBefore),it=ideas(fenBefore,node.san,pr),does=phrase(it),top=evB.lines[0];
  const after=new ChessLib.Chess(node.fen);
+ /* a good move that leaves a piece to be taken needs a word about it */
+ const loose=()=>{const a=evA.lines[0];if(!a||!a.pv||!a.pv[0]||a.mate!=null)return"";const h=hanging(after,me).filter(x=>x.type!=="p"&&see(after,x.square,op)-(node.cap&&x.square===node.to?VAL[node.cap]:0)>=2).sort((x,y)=>VAL[y.type]-VAL[x.type])[0];if(!h)return"";
+  const O=white?"Black":"White",take=a.pv[0].slice(2,4)===h.square,fall=pr.dn-settle(node.fen,a.pv,7).bal*s>=2,line=numbered(node.fen,pvSan(node.fen,a.pv,4));
+  return take&&fall?` The ${PN[h.type]} on ${h.square} is lost, but no move saves the material.`:take?` The ${PN[h.type]} on ${h.square} can be taken, but you get the material back: ${line}.`.replace("you get",`${white?"White":"Black"} gets`):` The ${PN[h.type]} on ${h.square} is attacked, but ${O} has something better or more urgent: ${line}.`};
  if(after.isCheckmate())return"Checkmate.";if(after.isStalemate())return"Stalemate. The game is a draw.";
  const best=top.pv[0],bi=ideas(fenBefore,best,pr),forced=top.mate!=null&&top.mate*s>0,end=settle(fenBefore,top.pv,14).bal*s,G=gained(end,pr),okB=forced||top.mate==null&&sure(end,top.cp*s),won=okB&&G.v?`${G.k} ${amount(G.v)}`:"";
  /* the best move, with what it prepares */
@@ -155,8 +163,8 @@ function explain(fenBefore,node,evB,evA,r){
  if(c==="forced")return"The only legal move.";
  if(c==="brilliant")return`A sound sacrifice. ${node.san} offers material, and taking it does not help the opponent.`;
  if(c==="great")return`The only move that keeps the ${r.eA>=.58?"advantage":"balance"} here${does?". It "+does:""}.`;
- if(c==="best"||c==="excellent"||c==="good"){let t=does?`${node.san} ${does}.`:c==="best"?"The engine's first choice.":"A sound move.";if(c==="good")t+=" "+bestTxt.replace(" was best"," was a little better");return t}
- const l=evA.lines[0],OP=white?"Black":"White";if(!l||!l.pv[0])return bestTxt;
+ if(c==="best"||c==="excellent"||c==="good"){let t=does?`${node.san} ${does}.`:c==="best"?"The engine's first choice.":"A sound move.";if(c==="good")t+=" "+bestTxt.replace(" was best"," was a little better");return t+loose()}
+ const OP=white?"Black":"White",l=evA.lines[0];if(!l||!l.pv[0])return bestTxt;
  if(l.mate!=null&&l.mate*s<0)return`This allows checkmate in ${Math.abs(l.mate)}, starting with ${ideas(node.fen,l.pv[0]).san}. ${bestTxt}`;
  const fin=settle(node.fen,l.pv,14).bal*s,lost=l.mate==null&&sure(fin,l.cp*s)?pr.dn-fin:0,missed=forced||r.eB>=.6&&r.eA>=.42;
  if(lost<1&&missed){if(forced)return`It misses a forced checkmate. ${bestTxt}`;

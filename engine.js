@@ -1,5 +1,5 @@
-/* The light Stockfish build reports large advantages on a compressed scale: what Lichess shows as +5.9 comes out as +3.2.
-   This puts its scores on the usual centipawn scale. Knots fitted on 1,816 positions that Lichess had annotated (tools/fit.md). */
+/* Scores are shown and rated exactly as Stockfish gives them. Only the weak opponents below use this conversion: their mix of errors was
+   measured on Lichess, whose scale is wider (3.2 here is about 5.9 there). Knots fitted on 1,816 positions (tools/fit.md). */
 var SCALE=[[0,0],[45,30],[80,78],[125,155],[175,275],[250,450],[350,620],[450,745],[575,900],[800,1240]];
 function rescale(cp){const a=Math.abs(cp);let i=1;while(i<SCALE.length-1&&a>SCALE[i][0])i++;const[p,q]=[SCALE[i-1],SCALE[i]],v=q[1]+(a-q[0])*(q[1]-p[1])/(q[0]-p[0]);return Math.round(cp<0?-v:v)}
 /* Stockfish wrapper: one worker, a job queue, scores always from White's side. */
@@ -43,7 +43,7 @@ class Engine{
   const j=this.job;if(!j)return;
   if(s.startsWith("info")&&s.includes(" pv ")&&!s.includes("bound")){
    const d=+/ depth (\d+)/.exec(s)[1],m=/ score (cp|mate) (-?\d+)/.exec(s),k=+(/ multipv (\d+)/.exec(s)||[0,1])[1];
-   j.lines[k-1]={cp:m[1]==="cp"?rescale(+m[2])*j.turn:null,mate:m[1]==="mate"?+m[2]*j.turn:null,pv:s.split(" pv ")[1].trim().split(" "),depth:d};
+   j.lines[k-1]={cp:m[1]==="cp"?+m[2]*j.turn:null,mate:m[1]==="mate"?+m[2]*j.turn:null,pv:s.split(" pv ")[1].trim().split(" "),depth:d};
    j.depth=j.lines[0]?j.lines[0].depth:d;
    if(j.o.info&&!j.stop&&d>=8&&k===1)j.o.info(this.pack(j));
   }else if(s.startsWith("bestmove")){
@@ -78,25 +78,34 @@ function fixPv(g0,pv){const g=new ChessLib.Chess(g0.fen()),out=[],C={e1h1:"e1g1"
 var DECKS=[[400,[0,0,.001,.006,.012,.022,.033,.048,.065,.084,.113,.154,.222,.324,.412,.63]],[600,[0,0,0,.003,.007,.013,.021,.033,.048,.067,.09,.118,.162,.23,.339,.573]],[800,[0,0,0,.001,.005,.009,.015,.024,.035,.05,.07,.096,.135,.195,.3,.525]],
 [1000,[0,0,0,.001,.004,.007,.012,.018,.027,.039,.054,.076,.106,.154,.244,.459]],[1200,[0,0,0,0,.003,.006,.01,.015,.022,.032,.046,.064,.09,.132,.212,.424]],[1400,[0,0,0,0,.002,.005,.009,.013,.02,.028,.04,.057,.08,.117,.188,.388]],
 [1600,[0,0,0,0,.002,.004,.008,.012,.017,.025,.035,.049,.07,.103,.165,.358]],[1800,[0,0,0,0,.001,.004,.006,.01,.015,.022,.031,.043,.062,.091,.148,.329]],[2000,[0,0,0,0,.001,.003,.005,.009,.013,.018,.026,.037,.054,.081,.132,.301]],[2200,[0,0,0,0,0,.002,.004,.007,.011,.015,.022,.031,.046,.07,.117,.276]]];
-var UCI_FROM=2000,MAXSLIP=.5;
+/* From 1320 up, the opponent is Stockfish's own UCI_Elo setting, untouched. Stockfish has no lower setting, so below that the level comes
+   from the decks, and CAL gives the deck that scores what each rating should in matches (tools/ladder.js). */
+var UCI_FROM=1320,CAL=[[250,-340],[300,-300],[412,-200],[759,-100],[1118,0],[1320,45]];
+/* An error must be something to overlook: a move may not look worse than this at first sight (two half-moves deep), in expected points.
+   Leaving a knight to be taken looks about .16 worse, so only the lowest levels still do it. */
+var BLIND=[[-200,.4],[-100,.28],[0,.15],[100,.09],[200,.07],[400,.05],[1000,.03]];
 var LEVELS=[["First steps",250],["Beginner",450],["Casual",650],["Improving",850],["Club newcomer",1100],["Club player",1350],["Strong club",1650],["Expert",2050],["Full strength",3000]].map(([n,elo])=>({n,elo}));
+const between=(T,x)=>{let i=1;while(i<T.length-1&&x>T[i][0])i++;const[p,q]=[T[i-1],T[i]];return p[1]+(x-p[0])*(q[1]-p[1])/(q[0]-p[0])};
 /* Lichess ratings run higher than Chess.com's, mostly at the bottom. Approximate. */
 const lichess=elo=>Math.max(400,Math.min(2200,elo<650?400+(elo-250)*1.5:1000+(elo-650)*.87));
-function deal(elo,rnd=Math.random){
- const L=lichess(elo);let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),z=Math.exp((1150-elo)/1700),c=a[1].map((x,k)=>Math.min(MAXSLIP,(x+(b[1][k]-x)*f)*z)); /* z: in games between two decks, the measured mix alone gave gaps half as wide as the ratings */
+/* y: the Lichess rating whose deck is used. Below 400, the weakest deck measured, errors simply come more often */
+function deal(y,rnd=Math.random){
+ const L=Math.max(400,Math.min(2200,y));let i=0;while(i<DECKS.length-2&&L>DECKS[i+1][0])i++;const[a,b]=[DECKS[i],DECKS[i+1]],f=(L-a[0])/(b[0]-a[0]),d=a[1].map((x,k)=>x+(b[1][k]-x)*f),w=y<400?Math.exp((y-400)/500):1,
+  c=d.map((_,k)=>{const u=Math.pow((k+.5)/16,w)*16-.5,j=Math.min(14,Math.floor(u));return d[j]+(d[j+1]-d[j])*(u-j)});
  /* two halves of equal weight, so that errors do not bunch up */
  const h=[[],[]];for(let k=15,s=rnd()<.5?1:0;k>0;k-=2,s^=1){h[s].push(c[k]);h[s^1].push(c[k-1])}
  return h.flatMap(x=>{for(let k=x.length-1;k;k--){const j=Math.floor(rnd()*(k+1));[x[k],x[j]]=[x[j],x[k]]}return x})}
 async function cpuMove(engine,fen,elo,bookMoves,rnd=Math.random,mem={}){
  const g=new ChessLib.Chess(fen),all=g.moves({verbose:true});if(!all.length)return null;if(all.length===1)return all[0].san;
  if(bookMoves&&bookMoves.length&&(elo>600||rnd()<.6)){let s=0;const w=bookMoves.map(([m,c])=>(s+=Math.sqrt(c)));const x=rnd()*s,m=bookMoves[w.findIndex(v=>v>=x)];if(m)return m[0]}
- if(elo>UCI_FROM){const full=elo>=2900,r=await engine.search(fen,{owner:"cpu",elo:full?0:elo,...(full?{depth:17}:{nodes:120000})});return r&&r.best&&uciToSan(g,r.best)}
- const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:elo<1400?8:elo<1700?10:11,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
- const me=g.turn()==="w",first=new Map(look.lines.map(l=>[l.pv[0],ep(l,me)])),fb=Math.max(...first.values()),c=r.lines.map(l=>({u:l.pv[0],e:ep(l,me)})),top=Math.max(...c.map(x=>x.e));
+ const y=mem.y??between(CAL,elo);if(elo>=UCI_FROM&&mem.y==null){const full=elo>=2900,r=await engine.search(fen,{owner:"cpu",elo:full?0:elo,...(full?{depth:17}:{nodes:120000})});return r&&r.best&&uciToSan(g,r.best)}
+ const n=all.length,look=await engine.search(fen,{owner:"cpu",depth:2,mpv:n}),r=look&&await engine.search(fen,{owner:"cpu",depth:7,mpv:n});if(!r||!r.lines.length)return r&&r.best?uciToSan(g,r.best):null;
+ const wide=l=>l.cp==null?l:{...l,cp:rescale(l.cp)},me=g.turn()==="w",first=new Map(look.lines.map(l=>[l.pv[0],ep(wide(l),me)])),fb=Math.max(...first.values()),c=r.lines.map(l=>({u:l.pv[0],e:ep(wide(l),me)})),top=Math.max(...c.map(x=>x.e));
  for(const x of c){x.loss=Math.max(0,top-x.e);x.plain=Math.max(0,fb-(first.get(x.u)??0))} /* plain: how much worse it looks at first sight */
- const open=top>.1&&top<.9;if(!mem.deck||!mem.deck.length||mem.elo!==elo){mem.deck=deal(elo,rnd);mem.elo=elo}
- let want=.01;if(open){const D=mem.deck,fits=w=>w<.03||c.some(x=>Math.abs(x.loss-w)<=.4*w&&x.plain<.25);let k=D.findIndex(fits);if(k<0)k=0;want=D.splice(k,1)[0]}
- else if(top<=.1)want=.004;
- const w=c.map(x=>Math.exp(-Math.abs(x.loss-want)/(.006+.16*want)-x.plain/(.05+want*.5)));let s=w.reduce((a,b)=>a+b,0);if(!(s>1e-12))return uciToSan(g,c.reduce((a,b)=>Math.abs(b.loss-want)<Math.abs(a.loss-want)?b:a).u);
- let x=rnd()*s,i=0;while((x-=w[i])>0&&i<w.length-1)i++;return uciToSan(g,c[i].u)}
+ if(!mem.deck||!mem.deck.length||mem.elo!==elo){mem.deck=deal(y,rnd);mem.elo=elo}
+ /* the same slip costs fewer expected points when the game is nearly decided, so the cards shrink with it */
+ const flatter=Math.max(.02,Math.min(1,4.4*top*(1-top)));
+ const lim=between(BLIND,Math.max(-200,Math.min(1000,y))),sane=c.filter(x=>x.plain<=lim*flatter),C=sane.length?sane:c,D=mem.deck,fits=w=>w<.03||C.some(x=>Math.abs(x.loss-w*flatter)<=.4*w*flatter);let k=D.findIndex(fits);if(k<0)k=0;const want=D.splice(k,1)[0]*flatter;
+ const w=C.map(x=>Math.exp(-Math.abs(x.loss-want)/(.006*flatter+.16*want)-x.plain/(.05*flatter+want*.3)));let s=w.reduce((a,b)=>a+b,0);if(!(s>1e-12))return uciToSan(g,C.reduce((a,b)=>Math.abs(b.loss-want)<Math.abs(a.loss-want)?b:a).u);
+ let x=rnd()*s,i=0;while((x-=w[i])>0&&i<w.length-1)i++;return uciToSan(g,C[i].u)}
 function uciToSan(g,u){try{const m=g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});g.undo();return m.san}catch(e){return null}}
