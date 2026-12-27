@@ -35,7 +35,7 @@ function strategy(fen,ev,threat){
    if(m>=1)why.push(m===1?"an extra pawn":m===2?"extra material":m===3?"an extra piece":"a big material lead");
    if(a>=35){const c=x>0?"w":"b",o=op(c);if(mv<=16&&S[c].lead-S[o].lead>=2)why.push("faster development");if(!eg&&S[c].wing!=="c"&&S[o].wing==="c"&&S[o].q+S[c].q>0)why.push("a safer king");if(S[c].passed.length&&eg)why.push("a passed pawn");if(S[c].bpair)why.push("the bishop pair");if(S[o].isolated.length+S[o].doubled.length>S[c].isolated.length+S[c].doubled.length+1)why.push("the healthier pawns")}
    if(why.length)v+=` Main reason${why.length>1?"s":""}: ${list(why.slice(0,3))}.`;
-   if(m<=-1&&a>=35)v+=` This is despite being down ${amount(m)}, so activity matters more than material here.`;
+   if(m<=-1&&a>=35&&Math.abs(settle(fen,top.pv).bal-mat)<1)v+=` This is despite being down ${amount(m)}, so activity matters more than material here.`;
    if(a<35&&Math.abs(mat)>=1)v+=` ${nm(mat)} has ${amount(mat)} more, and ${N[mat>0?"b":"w"]} has compensation in activity.`}}
  else v="Waiting for the engine's evaluation.";
 
@@ -87,4 +87,4 @@ function strategy(fen,ev,threat){
 
  /* candidate moves */
  const cand=ev?ev.lines.slice(0,3).map(l=>{const i=ideas(fen,l.pv[0]);return{u:l.pv[0],san:i.san,why:phrase(i,2),l,line:numbered(fen,pvSan(fen,l.pv,6))}}).filter(x=>x.san):[];
- return{verdict:v,now,plans,cand,phase:eg?"Endgame":mv<=10?"Opening":"Middlegame"}}
+ return{verdict:v,now,plans,cand,S,phase:eg?"Endgame":mv<=10?"Opening":"Middlegame"}}

@@ -1,0 +1,11 @@
+{
+  "name": "chess-companion-server",
+  "private": true,
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": { "bindings": {
+    "DB": { "description": "Stores accounts, linked devices and progress." },
+    "ALBERT_KEY": { "description": "A new Albert API key, for the AI coach. Enter `none` to leave the coach off." },
+    "COACH_PASS": { "description": "A long passphrase you choose. The app asks for it once per device before using the coach." }
+  } }
+}

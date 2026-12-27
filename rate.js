@@ -31,18 +31,21 @@ function amount(v){v=Math.abs(v);return v<1?"nothing":v===1?"a pawn":v===2?"abou
 function pvSan(fen,pv,n=6){const g=new ChessLib.Chess(fen),r=[];for(const u of pv.slice(0,n)){try{r.push(g.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}).san)}catch(e){break}}return r}
 function numbered(fen,sans){const p=fen.split(" ");let n=+p[5],w=p[1]==="w",o="";sans.forEach((s,i)=>{if(w)o+=(o?" ":"")+n+"."+s;else{o+=(o?" ":"")+(i?"":n+"...")+s;n++}w=!w});return o}
 /* What a move does, as verb phrases */
-function ideas(fen,mv){
+function ideas(fen,mv,prevTo){
  const g=new ChessLib.Chess(fen),me=g.turn(),op=me==="w"?"b":"w",hb=hanging(g,me);let m;
  try{m=g.move(typeof mv==="string"&&/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(mv)?{from:mv.slice(0,2),to:mv.slice(2,4),promotion:mv[4]}:mv)}catch(e){return{san:"",list:[],m:null}}
  const L=[],p=m.piece,home=me==="w"?"1":"8";
  if(g.isCheckmate())return{san:m.san,m,list:["is checkmate"]};
  const risk=see(g,m.to,op),cv=m.captured?VAL[m.captured]:0;
- if(m.captured){const free=!risk,net=cv-risk;L.push(free?`takes the ${PN[m.captured]} for free`:net>0?`wins material by taking the ${PN[m.captured]}`:net<0?`gives up the ${PN[m.piece]} for a ${PN[m.captured]}`:`trades on ${m.to}`)}
+ if(m.captured){const free=!risk,net=cv-risk;L.push(prevTo===m.to?`recaptures the ${PN[m.captured]}`:free?`takes the ${PN[m.captured]} for free`:net>0?`wins material by taking the ${PN[m.captured]}`:net<0?`gives up the ${PN[m.piece]} for a ${PN[m.captured]}`:`trades on ${m.to}`)}
  if(m.promotion)L.push(`promotes to a ${PN[m.promotion]}`);
- if(m.isKingsideCastle()||m.isQueensideCastle())L.push("brings the king to safety and connects the rooks");
+ if(m.isKingsideCastle()||m.isQueensideCastle())L.push("brings the king to safety");
  const hit=pieces(g).filter(t=>t.color===op&&(t.type==="k"?g.inCheck()&&g.attackers(t.square,me).includes(m.to):g.attackers(t.square,me).includes(m.to)&&(see(g,t.square,me)>0)));
  if(!risk&&hit.length>1)L.push(`forks the ${hit.sort((a,b)=>VAL[b.type]-VAL[a.type]).slice(0,2).map(t=>PN[t.type]).join(" and the ")}`);
  else{if(g.inCheck())L.push("gives check");const t=hit.find(t=>t.type!=="k");if(t&&!risk)L.push(`attacks the ${PN[t.type]} on ${t.square}`)}
+ /* pieces of mine that now see through the square just left */
+ const old=new ChessLib.Chess(fen);for(const t of pieces(g)){if(t.color!==op||L.length>2)continue;const was=old.attackers(t.square,me),by=g.attackers(t.square,me).find(s=>s!==m.to&&!was.includes(s)&&"brq".includes(g.get(s).type));
+  if(by&&(t.type==="k"||see(g,t.square,me)>0))L.push(t.type==="k"?`uncovers a check from the ${PN[g.get(by).type]} on ${by}`:`uncovers an attack by the ${PN[g.get(by).type]} on the ${PN[t.type]} on ${t.square}`)}
  const ha=new Set(hanging(g,me).map(x=>x.square)),sv=hb.find(x=>x.square===m.from?!ha.has(m.to):!ha.has(x.square)&&g.get(x.square)&&g.get(x.square).color===me);
  if(sv)L.push(sv.square===m.from?`moves the ${PN[sv.type]} out of danger`:`protects the ${PN[sv.type]} on ${sv.square}`);
  if((p==="n"||p==="b")&&m.from[1]===home&&!m.captured)L.push(`develops the ${PN[p]}`);
@@ -99,10 +102,10 @@ function explain(fenBefore,node,evB,evA,r){
  if(c==="brilliant")return`A sound sacrifice. ${node.san} offers material, and taking it does not help the opponent.`;
  if(c==="great")return`The only move that keeps the ${r.eA>=.58?"advantage":"balance"} here${me?". It "+me:""}.`;
  if(c==="best"||c==="excellent"||c==="good"){let t=me?`${node.san} ${me}.`:c==="best"?"The engine's first choice.":"A sound move.";if(c==="good")t+=" "+bestTxt.replace(" was best"," was a little better");return t}
- const l=evA.lines[0],reply=l&&l.pv[0]?ideas(node.fen,l.pv[0]):null;let why="";
+ const l=evA.lines[0],reply=l&&l.pv[0]?ideas(node.fen,l.pv[0],node.cap?node.to:null):null;let why="";
  if(l&&l.mate!=null&&l.mate*s<0)why=`This allows checkmate in ${Math.abs(l.mate)}, starting with ${reply.san}.`;
  else if(reply){const lost=bal0-settle(node.fen,l.pv).bal*s,rp=phrase(reply);
-  if(lost>=1)why=`After ${reply.san} it loses ${amount(lost)}.`;else if(c==="miss"||bs>=1)why="A chance goes by.";
+  if(lost>=1)why=`After ${reply.san} it loses ${amount(lost)}.`;else if(bs>=1&&!(top.mate!=null&&top.mate*s>0))return`It misses ${bi.san}, which wins ${amount(bs)}${bp?" and "+bp:""}.`.replace(/ and (takes|wins)[^.]*(?=\.)/,"");
   else why=`It gives the opponent ${reply.san}${rp?", which "+rp:""}.`}
  if(c==="tricky")return`${me?node.san+" "+me+". ":""}It sets a problem, though it is not the most accurate. ${bestTxt}`;
  return`${why} ${bestTxt}`}

@@ -1,6 +1,6 @@
 /* Works offline after the first visit. Large files come from the cache; pages and code prefer the network. */
-const V="chess-1",BIG=/\/(engine\/|book\.json|library\.json|pieces\.css|chess\.js|icons\/)/;
-const CORE=["./","index.html","style.css","pieces.css","chess.js","engine.js","rate.js","strategy.js","openings.js","board.js","sync.js","coach.js","app.js","book.json","library.json","engine/stockfish-18-lite-single.js","engine/stockfish-18-lite-single.wasm"];
+const V="chess-2",BIG=/\/(engine\/|book\.json|library\.json|pieces\.css|chess\.js|icons\/)/;
+const CORE=["./","index.html","style.css","pieces.css","config.js","chess.js","engine.js","rate.js","strategy.js","openings.js","board.js","dossier.js","sync.js","coach.js","app.js","book.json","library.json","engine/stockfish-18-lite-single.js","engine/stockfish-18-lite-single.wasm"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith("chess-")&&x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 const keep=async(q,r)=>{if(r.ok){const c=await caches.open(V);await c.put(q,r.clone())}return r};

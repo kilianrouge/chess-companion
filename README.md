@@ -6,7 +6,7 @@ A chess trainer that runs in the browser and installs on a phone's Home Screen.
 
 - **Play** the computer (adapting or fixed strength, rated or unrated) or a friend on the same screen.
 - **Move ratings** from Brilliant to Blunder, with separate switches for your moves, the opponent's moves and the evaluation bar.
-- **Analyse** a game (PGN) or position (FEN or board editor), with plans explained in words and an optional AI coach.
+- **Analyse** a game (PGN) or position (FEN or board editor), with explanations on request, questions, and an optional AI coach.
 - **Openings:** 41 explained starter lines and 3,865 named lines, with spaced repetition.
 - **Games:** rating history, reviews and opening feedback.
 
@@ -14,15 +14,17 @@ A chess trainer that runs in the browser and installs on a phone's Home Screen.
 
 Your move and the engine's first choice are scored from the same position, by the same source, at the same depth. Known positions use the Lichess cloud (Stockfish at high depth). Others use Stockfish 18 in the browser at depth 14, with no time limit. The loss in expected points is compared with the cutoffs Chess.com publishes. Its rating curve is not public, so the slope used here is an estimate.
 
-## Saving and syncing
+## Accounts and saving
 
-Progress is stored in `progress.json` on the `progress` branch. Reading needs nothing. Writing needs a fine-grained GitHub token limited to this repository with Contents set to Read and write, entered once per device in Settings. The token stays in that browser.
+Everyone starts as a guest, with progress kept in their browser. Entering a name in Settings creates an account, or opens it if the name exists, and links the device to it. A linked device opens its account by itself.
 
-**The saved games and rating are public**, like the rest of this repository.
+There are no passwords: anyone who types a name can open that account. This needs the small server in [`server`](server/README.md), whose address goes in `config.js`. Without it, everyone stays a guest.
 
-## AI coach
+## Comments
 
-Optional, set up in the app. Keys stay in the browser. Never commit a key here. For Albert, see [relay](relay/README.md).
+Nothing is written during a game unless the player asks. After a game, or on request, `dossier.js` works out who attacks and defends what, pins, structure, tempting mistakes and Stockfish's lines told move by move. Fixed rules turn this into a short comment. If an AI coach is connected, it writes the comment from the same dossier, and any sentence naming an impossible move or a missing piece is rejected.
+
+Keys stay in the browser or on the server. Never commit a key here.
 
 ## Code
 
@@ -35,7 +37,9 @@ Plain HTML, CSS and JavaScript, no build step. To run it locally: `python3 -m ht
 | `rate.js` | Move ratings and their explanations |
 | `strategy.js` | Plans and threats in words (fixed rules, no AI) |
 | `openings.js` | Explained starter lines |
-| `sync.js`, `coach.js` | GitHub storage, AI coach |
+| `dossier.js`, `coach.js` | Facts for comments, AI coach |
+| `sync.js`, `config.js` | Accounts, server address |
+| `server/` | Accounts, saved progress, relay to Albert |
 
 After changing a file listed as `BIG` in `sw.js`, increase `V` there so that devices fetch it again.
 
