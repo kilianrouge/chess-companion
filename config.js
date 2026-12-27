@@ -1,3 +1,3 @@
-/* Address of the server in the server/ folder, once deployed, such as "https://chess-companion.name.workers.dev".
+/* Address of the server in the server/ folder, once deployed, such as "https://chess-companion-server.name.workers.dev".
    Leave it empty to keep everyone's progress on their own device. This address is not a secret. */
 var SERVER="";
