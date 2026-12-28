@@ -109,18 +109,20 @@ function rate(fenBefore,node,evB,evA,opt={}){
  if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=.16&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
  if(same||loss<=.001&&drop<=5){out.cls="best";return out}
  /* The stricter of two measures: Chess.com's published cutoffs in expected points, and pawns lost. The first alone goes blind once a game
-    is won or lost: +7.3 to +5.7 costs almost no winning chances, yet it is not a good move. */
- const far=Math.min(1000,Math.abs(cB)),byE=loss<=.02?0:loss<=.05?1:loss<=.10?2:3,k=ROOM.findIndex(([c,m])=>drop<=c+m*far),byP=k<0?3:k;
- const won=cB>=600&&cA>=600,lost=cB<=-600,quick=l=>l.mate!=null&&Math.abs(l.mate)<=2;
- let g0=Math.max(byE,byP);if(g0===3&&byE<3&&(lost||won))g0=2;
- out.cls=["excellent","good","inaccuracy","mistake"][g0];
- /* Material never makes a move bad by itself. It only confirms a blunder, or lowers the praise for a piece given away. */
- const pr=node.par?prior(node.par):flat(fenBefore),sc=src.mate==null?src.cp*s:0,soon=settle(node.fen,src.pv||[],7).bal*s,fin=settle(node.fen,src.pv||[],14).bal*s,gone=src.mate==null&&sure(fin,sc)?pr.dn-fin:0,mate=src.mate!=null&&src.mate*s<0;
- const more=k=>settle(fenBefore,top.pv,k).bal*s-settle(node.fen,src.pv||[],k).bal*s,extra=top.mate==null&&src.mate==null&&sure(soon,sc)?Math.min(more(7),more(14)):0;
- if(loss>.20&&(mate||gone>=2||extra>=2)||loss>.25&&eA<.3)out.cls="blunder";
- else if(loss>.10&&gone<1&&eB>=.65&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
- if(!src.end&&top.mate!=null&&top.mate*s>0&&!(src.mate!=null&&src.mate*s>0)){if(quick(top))out.cls="miss";else if(cA>=900)out.cls="good"} /* a checkmate not seen */
- else if(lost&&src.mate!=null&&!quick(src)&&g0>1)out.cls="inaccuracy";
+    is won or lost: +7.3 to +5.7 costs almost no winning chances, yet it is not a good move. Less than 1.1 pawns is never more than an inaccuracy. */
+ const far=Math.min(1000,Math.abs(cB)),k=ROOM.findIndex(([c,m])=>drop<=c+m*far),lost=cB<=-600;
+ const byE=Math.min(loss<=.02?0:loss<=.05?1:loss<=.10?2:3,drop<35?1:drop<110?2:3),byP=k<0?3:k;
+ let sev=Math.max(byE,byP);if(sev===3&&byE<3&&(lost||cB>=600&&cA>=600))sev=2;
+ /* What the move gives away for good: compared with the position before it, and with the best line, followed for 7 and for 14 plies */
+ const open=l=>l.mate==null||Math.abs(l.mate)>3,pr=node.par?prior(node.par):flat(fenBefore),bal=(f,l,n)=>settle(f,l.pv||[],n).bal*s,soon=bal(node.fen,src,7),fin=bal(node.fen,src,14),
+  gone=open(src)&&sure(fin,cA)?pr.dn-fin:0,extra=open(src)&&open(top)&&sure(soon,cA)?Math.min(bal(fenBefore,top,7)-soon,bal(fenBefore,top,14)-fin):0,gift=drop>=100?Math.min(gone,extra):0;
+ const mateIn=l=>l.mate==null||l.end?0:l.mate*s,down=mateIn(src)<0&&mateIn(top)>=0?-mateIn(src):0;
+ out.cls=["excellent","good","inaccuracy","mistake"][sev];out.gift=gift;
+ if(down&&(down<=3||gift<2.5))out.cls=down===1||!lost?"blunder":down<=3?"mistake":"inaccuracy"; /* lets a forced checkmate happen */
+ else if(gift>=2.5)out.cls=lost&&gift<5?"mistake":"blunder"; /* a piece or more given away, however the game stands */
+ else if(drop>=90&&(loss>.20&&(gone>=2||extra>=2)||loss>.25&&eA<.3))out.cls="blunder";
+ else if(drop>=90&&loss>.10&&gone<1&&eB>=.65&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
+ if(!src.end&&mateIn(top)>0&&!(mateIn(src)>0)&&cA>-600){if(mateIn(top)<=2)out.cls="miss";else if(cA>=900)out.cls="good"} /* a checkmate not seen */
  return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}

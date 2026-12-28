@@ -33,3 +33,7 @@ Search: depth 16, two lines, both moves in the same search. Two measures, the st
 Check on 1,080 moves (tools/maia/labels.js has the method), previous version against this one, praise given to moves Lichess marks:
 ?! 65% to 25%, ? 35% to 12%, ?? 2% to 1%. The price: 6.6% of moves Lichess leaves unmarked are now called an inaccuracy (1.5% before), nearly all in decided games.
 The reference is Lichess's analysis, not Chess.com's, which is not public.
+3. Material and mate decide on their own (gift and down in rate.js): a piece or more given away, or mate in three allowed, is a mistake or a blunder however the game
+   stands. Lichess does not mark these in decided games, so agreement with Lichess is no test of them. tools/maia/audit.js rates games between the app's own
+   beginner-level opponents and audit2.js compares the labels with plain capture counting. On 1,796 moves: no allowed or missed mate in one was praised;
+   39 moves that let material go are not marked mistake or worse, read one by one: lost with any move, or in games already decided by about 5 points or more.

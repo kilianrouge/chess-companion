@@ -1,0 +1,10 @@
+require('./t5.js');const fs=require('fs');
+const AV={p:1,n:3,b:3,r:5,q:9,k:0};
+const aBal=(g,c)=>{let t=0;for(const row of g.board())for(const q of row)if(q)t+=(q.color===c?1:-1)*AV[q.type];return t};
+const aBest=(g,d)=>{const c=g.turn();let b=aBal(g,c);if(!d)return b;const M=g.moves({verbose:true}).filter(m=>m.captured||m.promotion==='q').sort((x,y)=>(AV[y.captured]||0)-(AV[x.captured]||0)).slice(0,6);for(const m of M){g.move(m);const v=g.isCheckmate()?99:-aBest(g,d-1);g.undo();if(v>b)b=v}return b};
+const all=process.argv.slice(2).flatMap(k=>JSON.parse(fs.readFileSync(`/home/claude/exp/aud${k}.json`)).map(x=>({...x,k:k+x.k})));let par=null,pk=null;const c={},bad=[],harsh=[];const Vv=l=>l.end||(l.mate!=null?'M'+l.mate:l.cp);
+for(const x of all){if(x.k!==pk||!par){par={fen:x.f,ply:0};pk=x.k}const n={...x.n,par},r=rate(x.f,n,{lines:x.B},{lines:[x.l]},{rating:765,prevTo:x.pto});c[r.cls]=(c[r.cls]||0)+1;const g0=new ChessLib.Chess(x.f),me=g0.turn(),g=new ChessLib.Chess(n.fen);
+ const lost=g.isGameOver()?0:aBal(g0,me)+aBest(g,5),m1=!g.isGameOver()&&g.moves({verbose:true}).some(m=>{g.move(m);const c=g.isCheckmate();g.undo();return c}),had=!g.isCheckmate()&&g0.moves().some(m=>{g0.move(m);const c=g0.isCheckmate();g0.undo();return c});
+ const good=['best','excellent','good','great','brilliant'].includes(r.cls),neg=['mistake','blunder'].includes(r.cls);const why=m1?'allows mate in 1':had?'missed mate in 1':lost>=2.5?'loses '+lost:'';const line=[x.k,r.cls.padEnd(10),why.padEnd(16),(par.san||'')+' '+n.san,Vv(x.B[0]),'>',Vv(x.l),'best',pvSan(x.f,x.B[0].pv,4).join(' '),'| then',pvSan(n.fen,x.l.pv||[],6).join(' '),'|',x.f].join(' ');
+ if(why&&(good||r.cls==='inaccuracy')&&r.cls!=='best')bad.push(line);if(neg&&!why)harsh.push(line);par=n}
+console.log(all.length,JSON.stringify(c));console.log('given away but not mistake/miss/blunder:',bad.length);bad.forEach(l=>console.log(l));console.log('\nnegative without visible reason:',harsh.length);harsh.slice(0,25).forEach(l=>console.log(l));process.exit()
