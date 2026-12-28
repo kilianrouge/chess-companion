@@ -26,7 +26,10 @@ The old levels followed Stockfish's UCI_Elo, which is weak on this scale: old 11
 
 ## Labels
 
-One curve for everyone (.00368 per centipawn, Lichess's) and Chess.com's published cutoffs plus .01. Inaccuracies, misses and mistakes with a loss up to .16
-get a second look at depth 17. On 2,081 moves from 36 Lichess games: moves Lichess considers sound but labelled bad fell from 8.4% to 0.8%; moves Lichess calls
-blunders labelled mistake, miss or blunder rose from 88.6% to 91.9%. Lichess's own curve defines "sound" here, so this is agreement, not proof.
-WintrChess (GPL-3) was compared for its thresholds; no code was taken from it.
+Search: depth 16, two lines, both moves in the same search. Two measures, the stricter decides (rate.js):
+1. Expected points with Chess.com's published cutoffs (.02 .05 .10 .20). Stockfish 18 reports milder scores than the version Lichess's curve was made for
+   (median over 486 positions: +3.0 against +4.8), so scores are translated first (MILD).
+2. Pawns lost (ROOM), because expected points go blind once a game is won or lost.
+Check on 1,080 moves (tools/maia/labels.js has the method), previous version against this one, praise given to moves Lichess marks:
+?! 65% to 25%, ? 35% to 12%, ?? 2% to 1%. The price: 6.6% of moves Lichess leaves unmarked are now called an inaccuracy (1.5% before), nearly all in decided games.
+The reference is Lichess's analysis, not Chess.com's, which is not public.
