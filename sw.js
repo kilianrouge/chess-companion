@@ -1,5 +1,5 @@
 /* Works offline after the first visit. Large files come from the cache; pages and code prefer the network. */
-const V="chess-15",BIG=/\/(engine\/|book\.json|library\.json|explorer\.json|traps\.json|pieces\.css|chess\.js|icons\/)/;
+const V="chess-16",BIG=/\/(engine\/|book\.json|library\.json|explorer\.json|traps\.json|pieces\.css|chess\.js|icons\/)/;
 const CORE=["./","index.html","style.css","pieces.css","config.js","chess.js","maia.js","engine.js","rate.js","strategy.js","openings.js","board.js","dossier.js","sync.js","coach.js","app.js","book.json","library.json","explorer.json","traps.json","engine/maia-1100.bin","engine/stockfish-18-lite-single.js","engine/stockfish-18-lite-single.wasm"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith("chess-")&&x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));

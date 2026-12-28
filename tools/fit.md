@@ -26,14 +26,14 @@ The old levels followed Stockfish's UCI_Elo, which is weak on this scale: old 11
 
 ## Labels
 
-Search: depth 16, two lines, both moves in the same search. Two measures, the stricter decides (rate.js):
-1. Expected points with Chess.com's published cutoffs (.02 .05 .10 .20). Stockfish 18 reports milder scores than the version Lichess's curve was made for
-   (median over 486 positions: +3.0 against +4.8), so scores are translated first (MILD).
-2. Pawns lost (ROOM), because expected points go blind once a game is won or lost.
-Check on 1,080 moves (tools/maia/labels.js has the method), previous version against this one, praise given to moves Lichess marks:
-?! 65% to 25%, ? 35% to 12%, ?? 2% to 1%. The price: 6.6% of moves Lichess leaves unmarked are now called an inaccuracy (1.5% before), nearly all in decided games.
-The reference is Lichess's analysis, not Chess.com's, which is not public.
-3. Material and mate decide on their own (gift and down in rate.js): a piece or more given away, or mate in three allowed, is a mistake or a blunder however the game
-   stands. Lichess does not mark these in decided games, so agreement with Lichess is no test of them. tools/maia/audit.js rates games between the app's own
-   beginner-level opponents and audit2.js compares the labels with plain capture counting. On 1,796 moves: no allowed or missed mate in one was praised;
-   39 moves that let material go are not marked mistake or worse, read one by one: lost with any move, or in games already decided by about 5 points or more.
+Reference: Chess.com reviews that other people published on GitHub, read for measurement only and not copied here (no licence to share them).
+- Dash1971/open-brilly-finder: 1,005 games of titled players with Chess.com's label and score for every move. Its names "miss" and "blunder" are swapped.
+- carlopognant-spec/ChessProfessor (16 games) and jonasyr/SecondBoard (1 game): players rated 390 to 830, every move labelled.
+Found on the titled games, with Chess.com's own scores: the published cutoffs .02 .05 .10 reproduce 87% of excellent/good/inaccuracy/mistake labels with a curve
+of .0075 per centipawn. One game at 465 gives about .0031. So the curve depends on the rating (bend). Miss: the opponent's last move lost .10 or more and this one
+hands it back. Blunder: .20 or more, almost never from a position already below .30.
+Chess.com's engine shows larger scores than Stockfish 18 lite (700 positions: +2.2 here is about +4.5 there). LINK goes half way, which fits the low-rated games best.
+Tuned on 12 low-rated games (690 moves without book and forced). Tested once on 5 games held back (579 moves, 783 to 830), previous rules against these:
+same label 53.0% to 55.4%, within one step 92.4% to 91.5%; Chess.com's 127 marks (brilliant, great, inaccuracy, mistake, miss, blunder) given alike 53 to 71.
+Most of the rest is best against excellent, where the two engines prefer different moves. Freely fitting 25 numbers did worse on unseen games than rules set by hand.
+On purpose stricter than Chess.com: a queen or rook given away, or mate in one allowed, is a blunder even in a lost position. Chess.com says mistake.

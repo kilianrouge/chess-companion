@@ -1,8 +1,0 @@
-const {D}=require('./ev.js');const fs=require('fs');const Y={};for(const k of(process.argv[2]||'0,1').split(','))Object.assign(Y,JSON.parse(fs.readFileSync(`/home/claude/exp/${process.argv[3]||'d16_'}${k}.json`)));
-const sev={book:0,best:0,great:0,brilliant:0,forced:0,excellent:0,good:0,inaccuracy:1,miss:2,mistake:2,blunder:3};
-const S=[];for(const i in Y){const d=D[i],y=Y[i],af=new ChessLib.Chess(d.n.fen);const A={lines:[af.isGameOver()?endLine(af):{cp:y.l.cp,mate:y.l.mate,pv:y.l.pv.slice(1)}]},r=rate(d.m.fen,d.n,{lines:y.B},A,{rating:800,prevTo:d.pto});S.push({d,r,y,A})}
-const p=(F,G)=>{const X=S.filter(F);return(100*X.filter(G).length/X.length).toFixed(1)+'% of '+X.length};const V=l=>l.mate!=null?(l.mate>0?1500:-1500):l.cp;
-console.log('sound called bad',p(x=>!x.d.nag&&x.d.ll<.03,x=>sev[x.r.cls]>0),'| mistake+',p(x=>!x.d.nag&&x.d.ll<.03,x=>sev[x.r.cls]>1));for(const n of['?!','?','??'])console.log(n,'praised',p(x=>x.d.nag===n,x=>sev[x.r.cls]===0),'| excellent or best',p(x=>x.d.nag===n,x=>['best','excellent'].includes(x.r.cls)));
-console.log('blunder when lichess loss<.15',p(x=>x.r.cls==='blunder',x=>x.d.ll<.15));
-const c={};S.forEach(x=>c[x.r.cls]=(c[x.r.cls]||0)+1);console.log(Object.entries(c).map(([k,v])=>k+' '+(100*v/S.length).toFixed(1)).join(', '));
-for(const k of['miss','blunder','excellent','great'])for(const x of S.filter(x=>x.r.cls===k).slice(0,+process.argv[4]||10))console.log(k.padEnd(9),x.d.nag||'-',(x.d.n.par.san||'')+' '+x.d.m.san,'loss',x.r.loss.toFixed(3),'li',x.d.ll.toFixed(3),V(x.y.B[0]),'>',x.y.l.mate!=null?'M'+x.y.l.mate:x.y.l.cp,'best',pvSan(x.d.m.fen,x.y.B[0].pv,3).join(' '));process.exit()

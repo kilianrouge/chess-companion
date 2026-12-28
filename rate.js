@@ -86,17 +86,23 @@ function safeExit(g,from,op){return g.moves({square:from,verbose:true}).some(m=>
    MILD translates before the curve is applied (medians over 2,081 moves). Below one pawn the two agree. Shown scores are not touched. */
 const MILD=[[0,0],[45,30],[80,78],[125,155],[175,275],[250,450],[350,620],[450,745],[575,900],[800,1240]];
 function unmild(cp){const a=Math.abs(cp);let i=1;while(i<MILD.length-1&&a>MILD[i][0])i++;const[p,q]=[MILD[i-1],MILD[i]];return Math.sign(cp)*(p[1]+(a-p[0])*(q[1]-p[1])/(q[0]-p[0]))}
-/* a forced mate counts as a very large score, so a slower win is not an error */
-const cpOf=l=>l.end?(l.end==="½-½"?0:l.mate>0?1500:-1500):l.mate!=null?(l.mate>0?1500:-1500):Math.max(-1500,Math.min(1500,l.cp));
-const chance=(l,white)=>ep({cp:unmild(cpOf(l))},white);
-/* Pawns lost that each praise allows: a base in centipawns, plus a share of the score, because precision matters less once a game is decided */
-const ROOM=[[20,.05],[65,.10],[150,.40]];
+const cpOf=l=>l.end?(l.end==="½-½"?0:l.mate>0?1500:-1500):l.mate!=null?(l.mate>0?1500:-1500):Math.max(-1500,Math.min(1500,l.cp)); /* a mate is a very large score, so a slower win is not an error */
+const chance=(l,white)=>ep({cp:unmild(cpOf(l))},white); /* for accuracy, which follows Lichess's formula */
+/* Chess.com's model: its published cutoffs in expected points (.02 .05 .10 .20), on a curve that depends on the player's rating. Curve, Miss, Great and
+   Blunder rules were worked out from published Chess.com reviews (about 1,000 games of titled players, 17 of players rated 400 to 830): tools/fit.md.
+   LINK puts the scores of the Stockfish used here on the scale of Chess.com's engine. */
+const LINK=[[0,0],[32,30],[53,59],[86,98],[121,148],[165,220],[219,315],[281,410],[340,490],[446,643],[585,793],[800,1050]];
+function link(cp){const a=Math.abs(cp);let i=1;while(i<LINK.length-1&&a>LINK[i][0])i++;const[p,q]=[LINK[i-1],LINK[i]];return Math.sign(cp)*(p[1]+(a-p[0])*(q[1]-p[1])/(q[0]-p[0]))}
+const bend=R=>.003+.0019*(Math.max(300,Math.min(2800,R||800))-765)/1000;
+const points=(l,white,R)=>1/(1+Math.exp(-bend(R)*link(cpOf(l))*(white?1:-1)));
+/* Pawns lost that each praise allows: a base in centipawns, plus a share of the score. Only matters once a game is nearly decided. */
+const ROOM=[[30,.05],[80,.15],[170,.40]];
 function rate(fenBefore,node,evB,evA,opt={}){
  const g=new ChessLib.Chess(fenBefore),white=g.turn()==="w",legal=g.moves().length,u=node.from+node.to+(node.promo||"");
  const L=evB.lines,top=L[0],R=opt.rating||MY_RATING,novice=R<1200;
- const s=white?1:-1,E=l=>chance(l,white);
+ const s=white?1:-1,E=l=>points(l,white,R);
  const eB=E(top),src=evA.lines[0],same=u===top.pv[0];
- const eA=src.end?ep(src,white):E(src),loss=same?0:Math.max(0,eB-eA),cB=cpOf(top)*s,cA=cpOf(src)*s,drop=same?0:Math.max(0,cB-cA),out={loss,eB,eA,acc:accuracy(eB,Math.min(eB,eA))};
+ const eA=E(src),loss=same?0:Math.max(0,eB-eA),cB=cpOf(top)*s,cA=cpOf(src)*s,drop=same?0:Math.max(0,cB-cA),out={loss,eB,eA,acc:accuracy(chance(top,white),same?chance(top,white):Math.min(chance(top,white),chance(src,white)))};
  if(opt.book&&loss<=.10&&!new ChessLib.Chess(node.fen).isCheckmate()){out.cls="book";return out}
  if(legal===1){out.cls="forced";return out}
  const after=new ChessLib.Chess(node.fen),op=white?"b":"w",me=white?"w":"b";
@@ -106,23 +112,22 @@ function rate(fenBefore,node,evB,evA,opt={}){
    if(!loose.has(mine?node.from:p.square)||(mine&&safeExit(g,node.from,op)))offer=Math.max(offer,v)}}
  const second=L[1],e2=second?E(second):0;
  if((same||loss<.02&&drop<=30)&&offer>=(novice?1.9:2.5)&&eA>=.5&&(e2<.9||!second)&&!recapture&&node.piece!=="k"){out.cls="brilliant";return out}
- if(same&&second&&!g.inCheck()&&!recapture&&!mated&&!hanging(g,me).some(x=>x.square===node.from)&&eB-e2>=.16&&eA>=.4&&!(node.cap&&!sac&&see(g,node.to,me)>=1&&!ideas(fenBefore,node.san).list.some(x=>x.startsWith("forks")))){out.cls="great";return out}
- if(same||loss<=.001&&drop<=5){out.cls="best";return out}
- /* The stricter of two measures: Chess.com's published cutoffs in expected points, and pawns lost. The first alone goes blind once a game
-    is won or lost: +7.3 to +5.7 costs almost no winning chances, yet it is not a good move. Less than 1.1 pawns is never more than an inaccuracy. */
- const far=Math.min(1000,Math.abs(cB)),k=ROOM.findIndex(([c,m])=>drop<=c+m*far),lost=cB<=-600;
- const byE=Math.min(loss<=.02?0:loss<=.05?1:loss<=.10?2:3,drop<35?1:drop<110?2:3),byP=k<0?3:k;
- let sev=Math.max(byE,byP);if(sev===3&&byE<3&&(lost||cB>=600&&cA>=600))sev=2;
- /* What the move gives away for good: compared with the position before it, and with the best line, followed for 7 and for 14 plies */
+ const pl=opt.prevLoss||0,given=opt.prevE==null?.5:opt.prevE; /* what the opponent's last move lost, and how I stood before it */
+ /* Great: the one good move, above all when it punishes an error. Not a recapture, nor simply taking a piece left there. */
+ if(same&&second&&!mated&&eA>=.45&&!recapture&&!(node.cap&&pl<.10&&see(g,node.to,me)>=3)&&eB-e2>=.13){out.cls="great";return out}
+ if(same||loss<=.002&&drop<=5){out.cls="best";return out}
+ const far=Math.min(1000,Math.abs(cB)),k=ROOM.findIndex(([c,m])=>drop<=c+m*far),byE=loss<=.02?0:loss<=.05?1:loss<=.10?2:3;
+ let sev=Math.max(byE,k<0?3:k);if(sev===3&&byE<3&&(cB<-600||cB>600&&cA>600))sev=2;
+ /* What the move gives away for good, against the position before it and against the best line, followed for 7 and for 14 plies */
  const open=l=>l.mate==null||Math.abs(l.mate)>3,pr=node.par?prior(node.par):flat(fenBefore),bal=(f,l,n)=>settle(f,l.pv||[],n).bal*s,soon=bal(node.fen,src,7),fin=bal(node.fen,src,14),
-  gone=open(src)&&sure(fin,cA)?pr.dn-fin:0,extra=open(src)&&open(top)&&sure(soon,cA)?Math.min(bal(fenBefore,top,7)-soon,bal(fenBefore,top,14)-fin):0,gift=drop>=100?Math.min(gone,extra):0;
- const mateIn=l=>l.mate==null||l.end?0:l.mate*s,down=mateIn(src)<0&&mateIn(top)>=0?-mateIn(src):0;
- out.cls=["excellent","good","inaccuracy","mistake"][sev];out.gift=gift;
- if(down&&(down<=3||gift<2.5))out.cls=down===1||!lost?"blunder":down<=3?"mistake":"inaccuracy"; /* lets a forced checkmate happen */
- else if(gift>=2.5)out.cls=lost&&gift<5?"mistake":"blunder"; /* a piece or more given away, however the game stands */
- else if(drop>=90&&(loss>.20&&(gone>=2||extra>=2)||loss>.25&&eA<.3))out.cls="blunder";
- else if(drop>=90&&loss>.10&&gone<1&&eB>=.65&&eA>=.42)out.cls="miss"; /* a chance let go, without becoming worse */
- if(!src.end&&mateIn(top)>0&&!(mateIn(src)>0)&&cA>-600){if(mateIn(top)<=2)out.cls="miss";else if(cA>=900)out.cls="good"} /* a checkmate not seen */
+  gone=pr.dn-fin,gone7=pr.dn-soon,extra=open(src)&&open(top)?Math.min(bal(fenBefore,top,7)-soon,bal(fenBefore,top,14)-fin):0,gift=drop>=100&&open(src)&&sure(fin,cA)?Math.min(gone,extra):0;
+ const mateIn=l=>l.mate==null||l.end?0:l.mate*s,down=mateIn(src)<0&&mateIn(top)>=0?-mateIn(src):0;if(down)sev=3;
+ out.gift=gift;out.cls=["excellent","good","inaccuracy","mistake"][sev];
+ if(mateIn(top)>0&&!(mateIn(src)>0)&&!src.end&&(mateIn(top)<=2||pl>=.10&&drop>=300))out.cls="miss"; /* a checkmate not seen */
+ else if(sev===3&&loss>.10&&pl>=.10&&eA>=given-.10)out.cls="miss"; /* hands back what the opponent's last error gave */
+ else if(sev===3&&loss>=.22&&eB>=.3&&(Math.min(gone,gone7)>=1||loss>=.5||down))out.cls="blunder"; /* a big swing with material lost, from a position that was not lost already */
+ else if(down===1||gift>=5&&eB>=.1)out.cls="blunder"; /* on purpose stricter than Chess.com: a queen or rook given away, or mate in one allowed */
+ else if(gift>=2.5||eB<.25&&gone>=2&&gone7>=1&&drop>=40)out.cls="mistake"; /* a piece given away in a lost position */
  return out}
 /* public Lichess accuracy formula, on expected points */
 function accuracy(b,a){return Math.max(0,Math.min(100,103.1668*Math.exp(-4.354*(b-a))-3.1669+1))}
